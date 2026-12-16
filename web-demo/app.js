@@ -5,7 +5,7 @@ const FIREBASE_VERSION = "11.10.0";
 const SAMPLE_IDEA =
   "A tiny astronaut discovers a glowing garden on a forgotten moon and must save it before sunrise.";
 const MODEL_NAMES = ["gemini-4-hydrogen", "gemini-3.5-flash-lite"];
-const transientFailure = /\b(429|503|504|overloaded|high demand|resource exhausted|quota|rate limit|too many requests|deadline exceeded)\b/i;
+const transientFailure = /\b(429|503|504|unavailable|overloaded|high demand|resource[-_ ]exhausted|quota|rate limit|too many requests|deadline exceeded)\b/i;
 const nonTransientFailure = /\b(400|401|403|app check|invalid argument|not found)\b/i;
 
 const form = document.querySelector("#story-form");
@@ -27,6 +27,7 @@ let selectedStoryId = null;
 let currentSceneIndex = 0;
 let playbackTimer = null;
 let firebaseAiPromise = null;
+let storageLoadError = null;
 
 function showNotice(message, kind = "info") {
   notice.textContent = message;
@@ -44,13 +45,34 @@ function readStories() {
   if (stored === null) return [];
 
   const value = JSON.parse(stored);
-  if (!Array.isArray(value)) {
+  const isScene = (scene) =>
+    scene !== null &&
+    typeof scene === "object" &&
+    Number.isInteger(scene.sceneNumber) &&
+    ["title", "narration", "visualDescription", "cameraMotion"].every(
+      (key) => typeof scene[key] === "string",
+    );
+  const isStory = (story) =>
+    story !== null &&
+    typeof story === "object" &&
+    !Array.isArray(story) &&
+    ["id", "title", "genre", "artStyle", "animationStyle", "summary", "createdAt"].every(
+      (key) => typeof story[key] === "string",
+    ) &&
+    Array.isArray(story.scenes) &&
+    story.scenes.length > 0 &&
+    story.scenes.every(isScene);
+
+  if (!Array.isArray(value) || !value.every(isStory)) {
     throw new Error("Saved story data is invalid. Do not clear browser data if you need to recover it.");
   }
   return value;
 }
 
 function persistStories() {
+  if (storageLoadError) {
+    throw new Error("Saved browser data could not be loaded, so it was left unchanged.");
+  }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(stories));
   renderLibrary();
 }
@@ -99,6 +121,8 @@ function renderLibrary() {
     deleteButton.addEventListener("click", () => {
       const confirmed = window.confirm(`Delete “${story.title}” from this browser?`);
       if (!confirmed) return;
+      const previousStories = stories;
+      const previousSelectedStoryId = selectedStoryId;
       stories = stories.filter((item) => item.id !== story.id);
       if (selectedStoryId === story.id) {
         selectedStoryId = stories[0]?.id ?? null;
@@ -108,6 +132,9 @@ function renderLibrary() {
         persistStories();
         clearNotice();
       } catch (error) {
+        stories = previousStories;
+        selectedStoryId = previousSelectedStoryId;
+        renderLibrary();
         showNotice(`Could not update local storage: ${error.message}`, "error");
       }
     });
@@ -157,10 +184,20 @@ function renderPreview() {
 }
 
 function saveStory(story) {
+  const previousStories = stories;
+  const previousSelectedStoryId = selectedStoryId;
+  const previousSceneIndex = currentSceneIndex;
   stories = [story, ...stories.filter((item) => item.id !== story.id)];
   selectedStoryId = story.id;
   currentSceneIndex = 0;
-  persistStories();
+  try {
+    persistStories();
+  } catch (error) {
+    stories = previousStories;
+    selectedStoryId = previousSelectedStoryId;
+    currentSceneIndex = previousSceneIndex;
+    throw error;
+  }
 }
 
 function makeStoryId() {
@@ -235,7 +272,12 @@ async function getFirebaseAi() {
     return { ai, aiSdk };
   })();
 
-  return firebaseAiPromise;
+  try {
+    return await firebaseAiPromise;
+  } catch (error) {
+    firebaseAiPromise = null;
+    throw error;
+  }
 }
 
 function responseSchema(SchemaType) {
@@ -315,7 +357,8 @@ Write the title, summary, scene titles, visual descriptions, and narration in th
   try {
     return await generateWithModel(ai, aiSdk, MODEL_NAMES[0], fullPrompt);
   } catch (error) {
-    if (nonTransientFailure.test(error.message) || !transientFailure.test(error.message)) throw error;
+    const errorDetails = `${error?.code ?? ""} ${error?.message ?? error}`;
+    if (nonTransientFailure.test(errorDetails) || !transientFailure.test(errorDetails)) throw error;
     return generateWithModel(ai, aiSdk, MODEL_NAMES[1], fullPrompt);
   }
 }
@@ -406,6 +449,7 @@ try {
   selectedStoryId = stories[0]?.id ?? null;
   renderLibrary();
 } catch (error) {
+  storageLoadError = error;
   renderLibrary();
   showNotice(`Could not read saved stories from this browser: ${error.message}`, "error");
 }
