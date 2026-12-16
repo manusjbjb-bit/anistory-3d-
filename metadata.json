@@ -1,6 +1,6 @@
 {
-  "name": "AniStory 3D",
-  "description": "AI-powered 2D and 3D story movie and slide animation generator",
+  "name": "បន្ទប់លេខ ៧ — ស្ទូឌីយោកាត់តវីដេអូរឿងខ្មោច",
+  "description": "កម្មវិធីបង្កើត និងកាត់តវីដេអូ animation slide អក្សរសម្រាប់រឿងខ្មោច «បន្ទប់លេខ ៧» ជាមួយសំឡេងបែបភាពយន្ត និងការនាំចេញវីដេអូ។",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
