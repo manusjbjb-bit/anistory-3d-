@@ -41,6 +41,8 @@ Signed release APK and AAB artifacts are built only when all four repository or 
 
 The signing keystore and passwords must remain outside source control. Add the release signing certificate's SHA fingerprints to the Android app's Firebase/Google authentication configuration as needed.
 
+For consistent Google sign-in in debug APKs, optionally add `ANDROID_DEBUG_KEYSTORE_BASE64` containing a stable standard Android debug keystore (alias `androiddebugkey`, password `android`). The workflow prints its SHA-1 fingerprint; add that fingerprint to the Android app in Firebase Console. Without this secret, CI generates a temporary key, so each debug APK has a different signing fingerprint and Google sign-in may fail until that exact fingerprint is registered.
+
 ## Firebase setup
 
 Enable Google as a Firebase Authentication provider, confirm the configured Firestore database exists, and publish `firestore.rules` to that database. The rules deny access by default and permit a signed-in user to access only stories under their own UID.

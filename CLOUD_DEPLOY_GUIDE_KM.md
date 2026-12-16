@@ -32,6 +32,8 @@ The workflow `.github/workflows/android-build.yml` runs for pushes and pull requ
 
 Add these as repository or environment Actions secrets only after creating/locating the correct upload keystore. Keep the keystore and its passwords backed up securely outside GitHub. The workflow never prints the secret values.
 
+For repeatable Google sign-in testing with debug APKs, configure the optional `ANDROID_DEBUG_KEYSTORE_BASE64` secret with a stable standard Android debug keystore (alias `androiddebugkey`, password `android`). The workflow prints the certificate SHA-1, which must be added to the Android app in Firebase Console. Pull-request builds do not receive this secret and use a temporary debug key.
+
 To get a debug APK, open **Actions → AniStory 3D Android Build**, select a successful run, and download `AniStory3D-debug-apk`. If release secrets are configured, download `AniStory3D-release` for the signed APK and AAB.
 
 ## Getting source and cloud configuration into GitHub
