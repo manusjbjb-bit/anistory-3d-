@@ -1,54 +1,29 @@
-# AniStory 3D
+# AniStory 3D Web Demo
 
-AniStory 3D is an Android/Kotlin app for generating animated stories and storyboards, with Google sign-in, Firebase AI Logic, and per-user Cloud Firestore storage. It remains an Android application; GitHub Actions builds APK/AAB artifacts and does not deploy the app as a website.
+This static site is a separate browser demo. It does not replace or change the Android app. Story generation uses Firebase AI Logic; storyboards are saved only in the current browser's `localStorage`. The web demo does not use Firebase Authentication or Cloud Firestore.
 
-An optional, separate browser demo is in [`web-demo/`](web-demo/README.md). It uses Firebase AI Logic for generation and browser `localStorage` for saved stories; it does not replace the Android app or use Firestore for web story storage. GitHub Pages deployment is handled by `.github/workflows/deploy-web-demo.yml`.
+## Connect Firebase AI Logic
 
-## Firebase project
+1. In Firebase Console, open project `sincere-axon-516102-a2` and add a **Web app**.
+2. Copy its Firebase web configuration into `firebase-config.js`. This browser configuration is public, not a secret. Restrict its API key to the deployed GitHub Pages domain and the required Firebase APIs.
+3. In Firebase App Check, register the web app with reCAPTCHA v3. Put its site key in `appCheckSiteKey` in `firebase-config.js` and configure the GitHub Pages origin as an allowed domain.
+4. Confirm Firebase AI Logic is enabled for the project. The demo uses the same model IDs as Android (`gemini-4-hydrogen`, then `gemini-3.5-flash-lite` for transient failures); model availability must be confirmed in Firebase Console.
+5. Commit the completed `firebase-config.js` change and deploy again. Do not put service-account credentials or private API keys in the site.
 
-- Project: `sincere-axon-516102-a2`
-- Android application ID: `com.aistudio.animatestory.qkjxmn`
-- Firestore database: `ai-studio-android-anistory-287b3740-9c1e-46df-aef3-42d9ce4f2576`
+Until the web app and App Check are configured, script-to-slide conversion and local saving work, while AI generation shows a setup message.
 
-The Android client configuration is in `app/google-services.json`; it is Firebase client configuration, not a service-account credential. Do not put Gemini private keys, Firebase service-account JSON, signing passwords, or keystores in the repository. The app uses Firebase AI Logic and does not read `GEMINI_API_KEY` from `.env`.
+## Deploy with GitHub Pages
 
-## Build locally
+The workflow `.github/workflows/deploy-web-demo.yml` publishes the `web-demo/` directory on pushes to `main` and on manual runs. In repository **Settings → Pages**, select **GitHub Actions** as the build and deployment source if it is not already selected. The repository must be eligible for GitHub Pages; private-repository Pages availability depends on the account plan.
 
-Open this directory in Android Studio or use JDK 21 with the Android SDK:
+To try the site locally, serve this directory over HTTP (ES modules and browser storage do not work reliably from `file://`):
 
 ```sh
-keytool -genkeypair -v \
-  -keystore debug.keystore \
-  -storepass android \
-  -alias androiddebugkey \
-  -keypass android \
-  -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=Android Debug,O=Android,C=US"
-./gradlew check :app:testDebugUnitTest :app:lintDebug
-./gradlew :app:assembleDebug
+python3 -m http.server 8000 --directory web-demo
 ```
 
-The local debug keystore is ignored by Git and is only for local debug builds.
+Open `http://localhost:8000`. Configure a Firebase web app and App Check site key before testing AI generation.
 
-## GitHub Actions artifacts
+## Browser-only storage
 
-The workflow runs on pushes and pull requests targeting `main`, and on manual execution from **Actions → AniStory 3D Android Build → Run workflow**. It runs Gradle checks, builds a debug APK, and uploads it as `AniStory3D-debug-apk`.
-
-Signed release APK and AAB artifacts are built only when all four repository or environment secrets are configured:
-
-- `ANDROID_KEYSTORE_BASE64` — base64-encoded upload keystore
-- `ANDROID_KEYSTORE_PASSWORD`
-- `ANDROID_KEY_ALIAS`
-- `ANDROID_KEY_PASSWORD`
-
-The signing keystore and passwords must remain outside source control. Add the release signing certificate's SHA fingerprints to the Android app's Firebase/Google authentication configuration as needed.
-
-For consistent Google sign-in in debug APKs, optionally add `ANDROID_DEBUG_KEYSTORE_BASE64` containing a stable standard Android debug keystore (alias `androiddebugkey`, password `android`). The workflow prints its SHA-1 fingerprint; add that fingerprint to the Android app in Firebase Console. Without this secret, CI generates a temporary key, so each debug APK has a different signing fingerprint and Google sign-in may fail until that exact fingerprint is registered.
-
-## Firebase setup
-
-Enable Google as a Firebase Authentication provider, confirm the configured Firestore database exists, and publish `firestore.rules` to that database. The rules deny access by default and permit a signed-in user to access only stories under their own UID.
-
-The app's App Check debug and release providers require corresponding Firebase Console registration. Verify Firebase AI Logic is enabled and that both model IDs in `app/src/main/java/com/example/data/StoryRepository.kt` are currently supported and enabled for this project before relying on cloud generation. Do not substitute model IDs without validating behavior.
-
-See [`CLOUD_DEPLOY_GUIDE_KM.md`](CLOUD_DEPLOY_GUIDE_KM.md) for the cloud setup checklist.
+Saved stories stay in this browser and origin. They are not synced between devices, shared between browsers, or backed up to Firestore. Clearing the browser's site data deletes them. AI prompts are sent to Firebase AI Logic when **Generate with AI** is used.
