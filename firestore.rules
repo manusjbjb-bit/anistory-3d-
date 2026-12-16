@@ -1,0 +1,101 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidStoryMovie(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 150 &&
+             data.genre is string &&
+             data.genre.size() >= 1 &&
+             data.genre.size() <= 80 &&
+             data.artStyle is string &&
+             data.artStyle.size() >= 1 &&
+             data.artStyle.size() <= 80 &&
+             data.animationStyle is string &&
+             data.animationStyle.size() >= 1 &&
+             data.animationStyle.size() <= 80 &&
+             data.summary is string &&
+             data.summary.size() <= 1000 &&
+             data.scenes is list &&
+             data.scenes.size() >= 1 &&
+             data.scenes.size() <= 20 &&
+             data.scenes[0] is map &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/stories/{storyId} {
+      allow list: if isOwner(userId);
+      allow get, delete: if isOwner(userId) && isValidId(storyId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(storyId) &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'title',
+                         'genre',
+                         'artStyle',
+                         'animationStyle',
+                         'summary',
+                         'scenes',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'title',
+                         'genre',
+                         'artStyle',
+                         'animationStyle',
+                         'summary',
+                         'scenes',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidStoryMovie(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(storyId) &&
+                       isValidStoryMovie(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Update scenes script
+                         incoming().diff(existing()).affectedKeys().hasOnly(['scenes', 'updatedAt']) ||
+                         // Action: Update metadata and scenes
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'scenes', 'updatedAt'])
+                       );
+    }
+  }
+}

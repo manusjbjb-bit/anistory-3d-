@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "651862445794",
+    "project_id": "sincere-axon-516102-a2",
+    "storage_bucket": "sincere-axon-516102-a2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:651862445794:android:6e2512bb1517ae9bdcd8bb",
+        "android_client_info": {
+          "package_name": "com.aistudio.animatestory.qkjxmn"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "651862445794-v1frfsvik58e2970cap9b1193d5t1u1k.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.animatestory.qkjxmn",
+            "certificate_hash": "9885c252883f815b4003a57f9e0a4bf6bb9079c8"
+          }
+        },
+        {
+          "client_id": "651862445794-08kthfnok6favldc94rndvoim49lm3kp.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-v7ojZQKEPkAACW_JjpBjuMFnQUESSDY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "651862445794-08kthfnok6favldc94rndvoim49lm3kp.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

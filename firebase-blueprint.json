@@ -1,0 +1,68 @@
+{
+  "entities": {
+    "StoryMovie": {
+      "title": "StoryMovie",
+      "description": "An animated 2D/3D story movie with cinematic scenes created by a user",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the animated story movie (1 to 150 characters)"
+        },
+        "genre": {
+          "type": "string",
+          "description": "Story genre display name"
+        },
+        "artStyle": {
+          "type": "string",
+          "description": "Visual art style display name"
+        },
+        "animationStyle": {
+          "type": "string",
+          "description": "Slide animation transition style display name"
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short summary of the story movie (up to 1000 characters)"
+        },
+        "scenes": {
+          "type": "array",
+          "description": "Bounded list of 1 to 20 scene objects containing sceneNumber, title, narration, visualDescription, and cameraMotion"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (clients must submit FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (clients must submit FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "genre",
+        "artStyle",
+        "animationStyle",
+        "summary",
+        "scenes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/stories/{storyId}": {
+      "schema": {
+        "$ref": "#/entities/StoryMovie"
+      },
+      "description": "Per-user collection of saved 2D/3D animated story movies"
+    }
+  }
+}
