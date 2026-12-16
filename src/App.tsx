@@ -57,6 +57,12 @@ import { HorrorAudioEngine } from './utils/audioEngine';
 import { renderVideoFrame } from './utils/canvasRenderer';
 import { Character3DRenderer } from './utils/character3DEngine';
 import { deriveProductionBibleFromSlides } from './utils/productionQc';
+import {
+  BrowserAiError,
+  regenerateShotWithGemini,
+  synthesizeKhmerVoice,
+  visualQcWithGemini,
+} from './utils/browserAi';
 
 const STORAGE_SLIDES_KEY = 'room7_video_slides_v2';
 const STORAGE_SETTINGS_KEY = 'room7_video_settings_v1';
@@ -801,9 +807,10 @@ export default function App() {
     setShowExportModal(true);
   };
 
-  // Helper calling a TTS endpoint with safe JSON parsing and automatic retry on 5xx / HTML proxy timeouts / network drops
-  const requestTtsEndpointWithRetry = useCallback(
-    async (endpoint: string, payload: Record<string, unknown>, maxRetries = 3) => {
+  // Browser-direct Khmer voice gateway helper with the same resilient
+  // per-slide retry/queue behavior previously used for the server endpoint.
+  const requestKhmerVoiceWithRetry = useCallback(
+    async (payload: { text: string; characterArchetype: string }, maxRetries = 3) => {
       const attempt = async (): Promise<{
         ok: boolean;
         status: number;
@@ -811,42 +818,26 @@ export default function App() {
         data: Record<string, unknown>;
       }> => {
         try {
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const rawText = await res.text();
-          let data: Record<string, unknown> = {};
-          let parsedOk = false;
-
-          if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
-            try {
-              data = JSON.parse(rawText) as Record<string, unknown>;
-              parsedOk = true;
-            } catch {
-              parsedOk = false;
-            }
-          }
-
-          if (!parsedOk) {
+          const data = await synthesizeKhmerVoice(payload);
+          return {
+            ok: true,
+            status: 200,
+            isTransient: false,
+            data: { ...data },
+          };
+        } catch (err) {
+          if (err instanceof BrowserAiError) {
             return {
               ok: false,
-              status: res.status || 502,
-              isTransient: true,
+              status: err.status,
+              isTransient: err.status === 0 || err.status >= 500 || err.status === 408,
               data: {
-                error: 'ម៉ាស៊ីនបង្កើតសំឡេងរវល់បណ្តោះអាសន្ន សូមព្យាយាមម្តងទៀត។',
+                error: err.message,
+                quotaType: err.quotaType,
+                retryAfterSeconds: err.retryAfterSeconds,
               },
             };
           }
-
-          return {
-            ok: res.ok,
-            status: res.status,
-            isTransient: res.status >= 500 || res.status === 408,
-            data,
-          };
-        } catch {
           return {
             ok: false,
             status: 0,
@@ -930,7 +921,7 @@ export default function App() {
     setRetryCountdown(null);
   }, []);
 
-  // Free Unlimited Per-Slide Khmer Neural Cast (/api/tts-khmer-free -> 7 character profiles, 100% exact slide sync, resilient queue!)
+  // Per-slide Khmer Neural Cast via the browser-direct voice gateway (character profiles, exact slide sync, resilient queue)
   const generateMultiCharacterVoiceForSlides = useCallback(
     async (targetSlides: SlideItem[]) => {
       const engine = audioEngineRef.current;
@@ -968,8 +959,7 @@ export default function App() {
           if (!spokenText) continue;
 
           try {
-            const data = await requestTtsEndpointWithRetry(
-              '/api/tts-khmer-free',
+            const data = await requestKhmerVoiceWithRetry(
               {
                 text: spokenText,
                 characterArchetype: archetype,
@@ -1027,7 +1017,7 @@ export default function App() {
         setRetryCountdown(null);
       }
     },
-    [productionBible, requestTtsEndpointWithRetry, startPlayback, stopPlayback]
+    [productionBible, requestKhmerVoiceWithRetry, startPlayback, stopPlayback]
   );
 
   const handleGenerateFullStoryVoice = async () => {
@@ -1131,24 +1121,18 @@ export default function App() {
         const activeBible =
           productionBible ||
           deriveProductionBibleFromSlides(slides, settings.title, settings.storyGenre);
-        const res = await fetch('/api/regenerate-shot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            slide: target,
-            slideIndex: index,
-            totalSlides: slides.length,
-            characters: activeBible.characters,
-            locations: activeBible.locations,
-            prevSceneId: slides[index - 1]?.sceneId || '',
-            nextSceneId: slides[index + 1]?.sceneId || '',
-            qcIssues,
-            customNote,
-            genre: settings.storyGenre,
-          }),
-        });
-        if (!res.ok) return null;
-        const data = (await res.json()) as {
+        const data = (await regenerateShotWithGemini({
+          slide: target as unknown as Record<string, unknown> & { text: string },
+          slideIndex: index,
+          totalSlides: slides.length,
+          characters: activeBible.characters,
+          locations: activeBible.locations,
+          prevSceneId: slides[index - 1]?.sceneId || '',
+          nextSceneId: slides[index + 1]?.sceneId || '',
+          qcIssues,
+          customNote,
+          genre: settings.storyGenre,
+        })) as {
           sceneId?: string;
           characterAction?: CharacterActionType;
           secondaryAction?: CharacterActionType;
@@ -1171,8 +1155,14 @@ export default function App() {
         };
         setSlides((prev) => prev.map((s, i) => (i === index ? updatedSlide : s)));
         setAssetVersion((v) => v + 1);
+        setVisualQcError(null);
         return updatedSlide;
-      } catch {
+      } catch (err) {
+        setVisualQcError(
+          err instanceof Error
+            ? err.message
+            : 'មិនអាចបង្កើតឈុតនេះឡើងវិញបានទេ។ សូមពិនិត្យ Gemini API Key នៅក្នុងផ្ទាំងនាំចូល Script។'
+        );
         return null;
       } finally {
         setRegeneratingSlideId(null);
@@ -1206,31 +1196,26 @@ export default function App() {
             : ''),
       ].filter(Boolean);
 
-      const res = await fetch('/api/visual-qc', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: snapshotUrl,
-          scriptText: slideToInspect.text,
-          expectedLocation: slideToInspect.production?.location || slideToInspect.sceneId,
-          expectedCharacter: slideToInspect.characterName || slideToInspect.characterArchetype || '',
-          expectedAction: `${slideToInspect.characterAction || 'talk'} / posture=${
-            slideToInspect.stageDirection?.primary?.posture || 'auto'
-          }`,
-          expectedProp:
-            slideToInspect.stageDirection?.primary?.customProp?.name ||
-            slideToInspect.stageDirection?.primary?.prop ||
-            'auto',
-          sceneNumber: index + 1,
-          characterId: boundPrimaryId,
-          characterIds,
-          visibleCharacters,
-          speakerRole: slideToInspect.speakerRole || 'character',
-          speakerCharacterId: slideToInspect.speakerCharacterId || boundPrimaryId,
-          useCharacterReference: characterIds.some((id) => id.startsWith('CHAR_0')),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = (await visualQcWithGemini({
+        imageBase64: snapshotUrl,
+        scriptText: slideToInspect.text,
+        expectedLocation: slideToInspect.production?.location || slideToInspect.sceneId,
+        expectedCharacter: slideToInspect.characterName || slideToInspect.characterArchetype || '',
+        expectedAction: `${slideToInspect.characterAction || 'talk'} / posture=${
+          slideToInspect.stageDirection?.primary?.posture || 'auto'
+        }`,
+        expectedProp:
+          slideToInspect.stageDirection?.primary?.customProp?.name ||
+          slideToInspect.stageDirection?.primary?.prop ||
+          'auto',
+        sceneNumber: index + 1,
+        characterId: boundPrimaryId,
+        characterIds,
+        visibleCharacters,
+        speakerRole: slideToInspect.speakerRole || 'character',
+        speakerCharacterId: slideToInspect.speakerCharacterId || boundPrimaryId,
+        useCharacterReference: characterIds.some((id) => id.startsWith('CHAR_0')),
+      })) as {
         matchesScript?: boolean;
         visualScore?: number;
         identityPassed?: boolean;
@@ -1243,10 +1228,6 @@ export default function App() {
         autoFixDirective?: string;
         error?: string;
       };
-      if (!res.ok) {
-        throw new Error(data.error || 'មិនអាចត្រួតពិនិត្យរូបភាព 3D បានទេ។');
-      }
-
       const result: VisualQcResult = {
         slideId: slideToInspect.id,
         sceneNumber: index + 1,
@@ -1383,8 +1364,7 @@ export default function App() {
         ? `${activeSlide.text.trim()}។ ${activeSlide.subtext.trim()}`
         : activeSlide.text.trim();
 
-      const data = await requestTtsEndpointWithRetry(
-        '/api/tts-khmer-free',
+      const data = await requestKhmerVoiceWithRetry(
         {
           text: spokenText,
           characterArchetype: archetype,

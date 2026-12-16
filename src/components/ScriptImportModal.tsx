@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Crown, FileText, Heart, Loader2, Lock, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { BookOpen, Crown, FileText, Heart, KeyRound, Loader2, Lock, Sparkles, Trash2, Users, X } from 'lucide-react';
 import {
   CHARACTER_ARCHETYPES,
   HOTEL_REFERENCE_SHEET_URL,
@@ -8,6 +8,11 @@ import {
   SCENE_ASSETS,
   STORY_GENRE_LABELS,
 } from '../data/storySlides';
+import {
+  getStoredGeminiApiKey,
+  parseScriptWithGemini,
+  saveGeminiApiKey,
+} from '../utils/browserAi';
 import type {
   AmbientMood,
   CameraMotionType,
@@ -286,6 +291,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   const [lockHotelReferenceCast, setLockHotelReferenceCast] = useState(true);
   const [statusStep, setStatusStep] = useState<'idle' | 'parsing' | 'voicing'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [geminiApiKey, setGeminiApiKey] = useState(() => getStoredGeminiApiKey());
 
   useEffect(() => {
     if (isOpen) {
@@ -293,6 +299,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         .map((s) => (s.subtext?.trim() ? `${s.text}\n${s.subtext}` : s.text))
         .join('\n\n');
       setRawScript(combined);
+      setGeminiApiKey(getStoredGeminiApiKey());
       setErrorMsg(null);
       setStatusStep('idle');
     }
@@ -310,45 +317,23 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   // 1-Click Universal AI Auto Cast & Generate (works for ANY genre + Multi-Voice Khmer TTS)
   const handleAutoCastGenerate = async () => {
     if (!rawScript.trim() || isBusy) return;
+    if (!geminiApiKey.trim()) {
+      setErrorMsg(
+        'សូមបញ្ចូល Gemini API Key នៅក្នុងប្រអប់ខាងលើជាមុនសិន។ Key នឹងរក្សាទុកតែក្នុង browser នេះប៉ុណ្ណោះ។'
+      );
+      return;
+    }
+    saveGeminiApiKey(geminiApiKey);
     setErrorMsg(null);
     setStatusStep('parsing');
 
     try {
-      const requestPayload = JSON.stringify({
+      const data = await parseScriptWithGemini({
         script: rawScript.trim(),
         genre: selectedGenre,
         lockedCharacters: lockHotelReferenceCast ? LOCKED_HOTEL_CHARACTERS : [],
+        apiKey: geminiApiKey,
       });
-
-      let res = await fetch('/api/parse-script', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: requestPayload,
-      });
-
-      if (res.status === 503 || res.status === 502) {
-        await new Promise((r) => setTimeout(r, 1500));
-        res = await fetch('/api/parse-script', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: requestPayload,
-        });
-      }
-
-      const rawResponseText = await res.text();
-      let data: Record<string, unknown> = {};
-      try {
-        data = JSON.parse(rawResponseText) as Record<string, unknown>;
-      } catch {
-        throw new Error('ម៉ាស៊ីនវិភាគ Script រវល់បណ្តោះអាសន្ន សូមព្យាយាមម្តងទៀត។');
-      }
-      if (!res.ok) {
-        throw new Error(
-          typeof data?.error === 'string'
-            ? data.error
-            : 'មិនអាចវិភាគ Script បានទេ សូមសាកល្បងម្តងទៀត។'
-        );
-      }
 
       const rawSlides = Array.isArray(data.slides) ? data.slides : [];
       if (rawSlides.length === 0) {
@@ -1004,6 +989,32 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
             <span className="text-zinc-100 font-semibold">Auto Generate</span>{' '}
             ដើម្បីបង្កើត<span className="text-rose-300 font-medium">តួអង្គ 3D Animation</span> (មានចលនាមាត់ ភ្នែក និងកាយវិការដៃតាមអារម្មណ៍) រូបភាពឈុត និងសំឡេងខ្មែរតាមតួអង្គស្វ័យប្រវត្តិ។
           </p>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="gemini-api-key"
+              className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+              Gemini API Key (សម្រាប់វិភាគ Script និងត្រួតពិនិត្យរូបភាព)
+            </label>
+            <input
+              id="gemini-api-key"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={isBusy}
+              value={geminiApiKey}
+              onChange={(e) => setGeminiApiKey(e.target.value)}
+              onBlur={() => saveGeminiApiKey(geminiApiKey)}
+              placeholder="បិទភ្ជាប់ Gemini API Key នៅទីនេះ"
+              className="w-full px-3.5 min-h-[42px] text-sm text-zinc-100 bg-[#0A0A0E] border border-white/[0.12] rounded-lg focus:outline-none focus:border-amber-500 disabled:opacity-60"
+            />
+            <p className="text-[11px] leading-relaxed text-zinc-500">
+              Key រក្សាទុកតែក្នុង browser នេះ (localStorage) ហើយផ្ញើដោយផ្ទាល់ទៅ Gemini
+              ប៉ុណ្ណោះ មិនផ្ញើទៅ server របស់កម្មវិធីទេ។
+            </p>
+          </div>
 
           <textarea
             rows={7}
