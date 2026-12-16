@@ -12,7 +12,7 @@ The Android client configuration is in `app/google-services.json`; it is Firebas
 
 ## Build locally
 
-Open this directory in Android Studio or use JDK 17 with the Android SDK:
+Open this directory in Android Studio or use JDK 21 with the Android SDK:
 
 ```sh
 keytool -genkeypair -v \
