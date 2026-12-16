@@ -2,6 +2,8 @@
 
 AniStory 3D is an Android/Kotlin app for generating animated stories and storyboards, with Google sign-in, Firebase AI Logic, and per-user Cloud Firestore storage. It remains an Android application; GitHub Actions builds APK/AAB artifacts and does not deploy the app as a website.
 
+An optional, separate browser demo is in [`web-demo/`](web-demo/README.md). It uses Firebase AI Logic for generation and browser `localStorage` for saved stories; it does not replace the Android app or use Firestore for web story storage. GitHub Pages deployment is handled by `.github/workflows/deploy-web-demo.yml`.
+
 ## Firebase project
 
 - Project: `sincere-axon-516102-a2`
