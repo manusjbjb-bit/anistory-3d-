@@ -411,11 +411,19 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           typeof c.hairColor === 'string' && HEX_COLOR_RE.test(c.hairColor.trim())
             ? c.hairColor.trim()
             : undefined;
-        const lockedProfile = id ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined;
+        // Hotel reference IDs may still be returned by older Gemini prompt versions.
+        // Only honor them when the user explicitly enables the hotel reference cast.
+        const lockedProfile =
+          lockHotelReferenceCast && id ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined;
+        const isReservedHotelId = Boolean(id && LOCKED_HOTEL_CHAR_MAP.has(id));
+        const effectiveCharacterId =
+          !lockHotelReferenceCast && isReservedHotelId
+            ? `story_${idx + 1}_${(name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
+            : id || `char_${name}`;
         const appearance: CharacterAppearance = lockedProfile
           ? { ...lockedProfile.appearance }
           : {
-              id: id || `char_${name}`,
+              id: effectiveCharacterId,
               name: name || CHARACTER_ARCHETYPES[archKey].shortKm,
               archetype: archKey,
               costume,
@@ -427,6 +435,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           continue;
         }
         if (id) characterBibleById.set(id, appearance);
+        characterBibleById.set(appearance.id, appearance);
         if (name) characterBibleByName.set(name.toLowerCase(), appearance);
 
         characterProfiles.push(
@@ -561,7 +570,40 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           }
 
           const rawScene = String(item.sceneId || '');
-          const sceneId = VALID_SCENES.has(rawScene)
+          const productionHint =
+            item.production && typeof item.production === 'object'
+              ? (item.production as Record<string, unknown>)
+              : {};
+          const storyContext = [
+            String(item.text || ''),
+            String(productionHint.backgroundDescription || ''),
+            String(productionHint.location || ''),
+          ].join(' ');
+          // Treat explicit location/action words as stronger than a stale or generic
+          // sceneId returned by an older model prompt.
+          const inferredScene =
+            /ផ្ទះបាយ|ចម្អិន|ដាំបាយ|រៀបចំម្ហូប|ឆ្នាំង|ចង្ក្រាន/.test(storyContext)
+              ? 'kitchen-dining'
+              : /ផ្សារ|តូបលក់|អ្នកលក់|ទិញបន្លែ|លក់បន្លែ/.test(storyContext)
+              ? 'market-street'
+              : /ថ្នាក់រៀន|សាលារៀន|ក្តារខៀន|លោកគ្រូ|អ្នកគ្រូ/.test(storyContext)
+              ? 'classroom-library'
+              : /វត្ត|ព្រះវិហារ|ព្រះសង្ឃ/.test(storyContext)
+              ? 'temple-pagoda'
+              : /ទន្លេ|ស្ទឹង|បឹង|ច្រាំងទឹក/.test(storyContext)
+              ? 'river-pond'
+              : /ព្រៃ|ភ្នំ|ទឹកជ្រោះ/.test(storyContext)
+              ? 'mountain-forest'
+              : /ប្រាសាទ|អង្គរ/.test(storyContext)
+              ? 'angkor-temple'
+              : /សួនផ្កា|សួនច្បារ/.test(storyContext)
+              ? 'park-garden'
+              : /ភូមិ|វាលស្រែ|ផ្ទះឈើ|មុខផ្ទះ/.test(storyContext)
+              ? 'khmer-village'
+              : '';
+          const sceneId = inferredScene && VALID_SCENES.has(inferredScene)
+            ? inferredScene
+            : VALID_SCENES.has(rawScene)
             ? rawScene
             : fallbackPool[idx % fallbackPool.length].id;
 
