@@ -12,6 +12,8 @@ const IMAGE_MODELS = [
   'gemini-2.5-flash-image',
 ];
 
+const SCENE_IMAGE_PROMPT_VERSION = 'distinct-scene-frames-v2';
+
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
   narrator: 'a Cambodian storyteller in his 40s with short black hair, wearing a dark shirt',
   male_young: 'a young Cambodian man in his mid-20s, short black hair, natural brown skin, wearing a plain dark work shirt and trousers',
@@ -68,13 +70,16 @@ const FRAMING_CYCLE = [
   'high-angle shot looking down into the scene, rich environment detail',
 ];
 
-export function slideImagePromptKey(slide: SlideItem): string {
+export function slideImagePromptKey(
+  slide: SlideItem,
+  slideIndex: number,
+  aspectRatio: string,
+  bible: ProductionBible | null
+): string {
   const raw = [
-    slide.text,
-    slide.sceneId,
-    slide.characterAction || '',
-    slide.production?.imagePrompt || '',
-    slide.production?.backgroundDescription || '',
+    SCENE_IMAGE_PROMPT_VERSION,
+    aspectRatio,
+    buildSlideImagePrompt(slide, slideIndex, aspectRatio, bible),
   ].join('|');
   let hash = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -121,7 +126,7 @@ export function buildSlideImagePrompt(
   const parts: string[] = [
     'High-quality cinematic 3D cartoon animation film still, Pixar/DreamWorks feature-film render, stylized 3D characters with expressive eyes, smooth subsurface-scattering skin, detailed hair strands, correct hands with five fingers.',
     `This is scene ${slideIndex + 1} of the story — a UNIQUE moment, different composition, camera angle and background detail from every other scene. Never a generic or repeated image.`,
-    `Framing: ${prod?.cameraAngle || framing}.`,
+    `Required shot composition: ${framing}. Production camera note (secondary): ${prod?.cameraAngle || 'cinematic eye-level framing'}. Keep this shot visibly different from adjacent scenes.`,
   ];
 
   if (prod?.imagePrompt && prod.imagePrompt.trim().length > 40) {
@@ -131,20 +136,24 @@ export function buildSlideImagePrompt(
         .replace(/live-action( photo)?/gi, '3D cartoon animation')
         .trim()
     );
-  } else if (!noActor) {
+  }
+
+  if (!noActor) {
     const name = slide.characterName ? ` named ${slide.characterName}` : '';
     const secondary =
       slide.secondaryArchetype && slide.secondaryArchetype !== 'none'
         ? ` A second character is present: ${ARCHETYPE_PERSON[slide.secondaryArchetype]}, reacting naturally.`
         : '';
     parts.push(
-      `Main character: ${ARCHETYPE_PERSON[archetype]}${name}, ${action}.${secondary}`
+      `The main character is ${ARCHETYPE_PERSON[archetype]}${name}. Show this exact visible action and body pose: ${action}.${secondary}`
     );
   } else {
     parts.push('No people in frame — an establishing shot of the place only, full of story detail.');
   }
 
-  if (prod?.characterActions) parts.push(`Exact action happening now: ${prod.characterActions}.`);
+  if (prod?.characterActions) {
+    parts.push(`The exact action happening in this frame is: ${prod.characterActions}.`);
+  }
   if (prod?.facialExpressions) parts.push(`Facial expressions: ${prod.facialExpressions}.`);
   parts.push(
     `Background / location (must match the story exactly, rich believable detail, foreground-midground-background depth): ${
