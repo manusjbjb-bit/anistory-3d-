@@ -29,8 +29,8 @@ export function currentSceneImageMode(): SceneImageMode {
 // existing cartoon/free slide regenerate in the human-like style once a
 // key is present. User uploads are never replaced.
 const SCENE_IMAGE_PROMPT_VERSION: Record<SceneImageMode, string> = {
-  'gemini-human': 'gemini-human-v6-wide',
-  'free-cartoon': 'free-no-key-v5-wide',
+  'gemini-human': 'gemini-human-v7-shortfree',
+  'free-cartoon': 'free-no-key-v6-shortfree',
 };
 
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
@@ -269,6 +269,129 @@ export function mustShowClause(
   );
 }
 
+const FREE_LOCATION: Record<string, string> = {
+  'market-street': 'outdoor market',
+  'khmer-village': 'traditional wooden house',
+  'home-living': 'inside a Cambodian family home',
+  'classroom-library': 'front of school building',
+  'city-street': 'on a Cambodian city street',
+  'park-garden': 'in a green park',
+  'river-pond': 'beside a calm river',
+  'mountain-forest': 'in a green forest',
+  'misty-forest': 'in a misty forest',
+  'sunrise-countryside': 'in rice fields at sunrise',
+  'old-hotel': 'inside an old hotel',
+  'lobby-midnight': 'in a dim hotel lobby at night',
+  'door-room-7': 'in front of an old wooden hotel door',
+  'mirror-ghost': 'in a dark room with a large old mirror',
+  'temple-pagoda': 'at a Khmer pagoda',
+  'angkor-temple': 'at an ancient Khmer temple',
+  'ocean-sunset': 'at the seaside at sunset',
+  'cozy-cafe': 'inside a small cafe',
+  'office-work': 'inside an office',
+  'hospital-room': 'inside a hospital room',
+  bedroom: 'in a bedroom',
+  'kitchen-dining': 'in a kitchen',
+};
+const FREE_SUBJECT: Record<CharacterArchetype, string> = {
+  narrator: 'Cambodian man, male, storyteller',
+  male_young: 'young Cambodian man, male',
+  male_old: 'elderly Cambodian man, male, gray hair',
+  female_young: 'young Cambodian woman, female, long black hair',
+  female_old: 'elderly Cambodian grandmother, female',
+  child: 'Cambodian boy child, short black hair',
+  king: 'Cambodian king, male, golden royal clothes',
+  queen: 'Cambodian queen, female, golden royal clothes',
+  monster_giant: 'giant Khmer ogre',
+  ghost_female: 'pale ghost woman, female, long black hair, white dress',
+};
+const FREE_ACTION: Record<string, string> = {
+  walk: 'walking', run: 'running', talk: 'talking and smiling', laugh: 'laughing',
+  explain: 'explaining with hand gestures', teach: 'teaching', study: 'reading a book',
+  work: 'working', eat: 'eating', drink: 'drinking', cook: 'cooking', sleep: 'sleeping',
+  sweep: 'sweeping', farm: 'working in rice field', play: 'playing', knock: 'knocking on door',
+  fight: 'fighting', 'cast-magic': 'casting magic', romance: 'looking at each other',
+  think: 'thinking', happy: 'smiling happily', wave: 'waving', sad: 'looking sad',
+  cry: 'crying', surprised: 'looking surprised', angry: 'looking angry', scared: 'looking scared',
+  sampeah: 'doing sampeah greeting', 'wake-up': 'waking up', none: '',
+};
+function stripKhmer(text: string): string {
+  return text.replace(/[\u1780-\u17FF]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function colorWord(hex?: string): string {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return '';
+  const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  if (r > 180 && g > 180 && b > 180) return 'white';
+  if (r < 60 && g < 60 && b < 60) return 'black';
+  if (g >= r && g >= b) return b > 100 ? 'teal' : 'green';
+  if (b >= r && b >= g) return 'blue';
+  if (r > 150 && g < 110) return 'red';
+  if (r > 150 && g >= 110) return 'orange';
+  return 'dark';
+}
+
+/**
+ * Short English-only prompt for the free Pollinations model. The long
+ * director prompt (with Khmer names like ដារ៉ា) collapsed into female
+ * close-up portraits (2026-12-18 retest) — the free model follows a
+ * short location + subject(gender explicit) + action + props prompt
+ * far better. No Khmer script ever reaches the free provider.
+ */
+export function buildFreeScenePrompt(
+  slide: SlideItem,
+  bible: ProductionBible | null,
+  mode: SceneImageMode = currentSceneImageMode()
+): string {
+  const human = mode === 'gemini-human';
+  const animal = animalSubjectFor(slide, bible);
+  const profile = (bible?.characters || []).find((c) => c.id === slide.characterId);
+  const archetype = profile?.archetype || slide.characterArchetype || 'male_young';
+  const shirt = colorWord(profile?.appearance?.primaryColor);
+  const subject = animal
+    ? animal
+    : `${FREE_SUBJECT[archetype] || FREE_SUBJECT.male_young}${shirt ? ` in ${shirt} shirt` : ''}`;
+  const secondary =
+    slide.secondaryArchetype && slide.secondaryArchetype !== 'none'
+      ? ` with ${FREE_SUBJECT[slide.secondaryArchetype]}`
+      : /ជីដូន|យាយ/.test(slide.text) && archetype !== 'female_old'
+        ? ` with ${FREE_SUBJECT.female_old}`
+        : '';
+  let props = PROP_TERMS.filter(([re]) => re.test(slide.text)).map(([, en]) => en);
+  if (props.some((x) => x.includes('BLUE umbrella'))) props = props.filter((x) => x !== 'an umbrella held overhead');
+  const objectProps = props
+    .filter(
+      (x) => !/market stalls|wooden house interior|school building|lotus flowers|riverbank|green forest/.test(x)
+    )
+    .filter((x) => !(secondary && x.includes('grandmother beside')))
+    .map((x) =>
+      x
+        .replace('a woven basket of fresh vegetables held in his hands', 'carrying vegetable basket')
+        .replace('a market seller facing him at the stall', 'stalls and seller')
+        .replace('heavy rain falling, wet street with reflections', 'heavy rain')
+        .replace('a bright BLUE umbrella held overhead', 'holding blue umbrella')
+        .replace('an umbrella held overhead', 'holding umbrella')
+    )
+    .slice(0, 3);
+  const location =
+    FREE_LOCATION[slide.sceneId] ||
+    stripKhmer(slide.production?.location || '') ||
+    'Cambodia';
+  const action = FREE_ACTION[slide.characterAction || 'talk'] || '';
+  const style = human ? 'photorealistic' : 'Pixar 3D cartoon animation';
+  const light = /ព្រឹក/.test(slide.text) ? ', morning light' : /យប់|រាត្រី/.test(slide.text) ? ', night light' : '';
+  // Short subject-early prompt (~<=210 chars): live Pollinations tests
+  // 2026-12-18 — 162-char short prompt nailed the market scene, while the
+  // old ~650-char MUST-SHOW prompt reproduced the female close-up bug.
+  // Location-first ordering also failed (subject lost). Sana is the only
+  // anonymous model; flux/turbo params are silently mapped to sana.
+  const prompt =
+    `wide shot, ${style}, ${subject}${secondary}` +
+    `${action ? ` ${action}` : ''}` +
+    `${objectProps.length ? `, ${objectProps.join(', ')}` : ''}` +
+    ` in ${location}${light}, full body, no close-up`;
+  return stripKhmer(prompt).slice(0, 230);
+}
+
 export function buildSlideImagePrompt(
   slide: SlideItem,
   slideIndex: number,
@@ -381,6 +504,8 @@ export interface SceneImageOptions {
   spacingMs?: number;
   /** Defaults to Gemini human-like when a key is saved, else free cartoon. */
   mode?: SceneImageMode;
+  /** Short English prompt for the free provider (buildFreeScenePrompt). */
+  freePrompt?: string;
 }
 
 /** Thrown when queued/in-flight free-image work is abandoned because the
@@ -438,7 +563,7 @@ export function freeImagePrompt(prompt: string): string {
     .replace(/\([^)]{20,}\)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return (head + body).slice(0, 650);
+  return stripKhmer(head + body).slice(0, 650);
 }
 
 
@@ -640,6 +765,9 @@ function sleepInterruptible(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// Free provider model — chosen from anonymous live tests 2026-12-18.
+const FREE_IMAGE_MODEL = 'sana';
+
 async function generateViaPollinations(
   prompt: string,
   aspectRatio: string,
@@ -648,14 +776,16 @@ async function generateViaPollinations(
   onStatus?: (message: string) => void
 ): Promise<string> {
   const dims =
+    // Anonymous Pollinations caps output to a 768x768 area (verified
+    // 2026-12-18: 1280x720 request returns 1024x576), so request the max.
     aspectRatio === '9:16'
       ? { width: 576, height: 1024 }
       : aspectRatio === '1:1'
         ? { width: 768, height: 768 }
         : { width: 1024, height: 576 };
   const url =
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(freeImagePrompt(prompt))}` +
-    `?width=${dims.width}&height=${dims.height}&seed=${seed}&model=sana&nologo=true&referrer=khmer3d-studio`;
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
+    `?width=${dims.width}&height=${dims.height}&seed=${seed}&model=${FREE_IMAGE_MODEL}&nologo=true&referrer=khmer3d-studio`;
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= MAX_FREE_ATTEMPTS; attempt++) {
     if (signal.aborted) throw new ImageQueueCancelledError();
@@ -734,6 +864,7 @@ interface FreeImageJob {
   epoch: number;
   cacheKey: string;
   prompt: string;
+  freePrompt?: string;
   aspectRatio: string;
   seed: number;
   spacingMs: number;
@@ -838,7 +969,7 @@ async function processFreeImageQueue(): Promise<void> {
           }
           lastFreeImageStartAt = Date.now();
           const url = await generateViaPollinations(
-            job.prompt,
+            job.freePrompt || freeImagePrompt(job.prompt),
             job.aspectRatio,
             job.seed,
             abort.signal,
@@ -886,6 +1017,7 @@ export async function generateSceneImage(
       epoch,
       cacheKey,
       prompt,
+      freePrompt: options.freePrompt,
       aspectRatio,
       seed,
       spacingMs: options.spacingMs ?? FREE_IMAGE_SPACING_MS,

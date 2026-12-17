@@ -21,6 +21,8 @@ export interface RenderFrameParams {
   character3D?: Character3DRenderer | null;
   isSpeaking?: boolean;
   voiceEnergy?: number;
+  /** Paused preview: subtitle fully visible even at slideElapsed=0. */
+  paused?: boolean;
 }
 
 const TRANSITION_DURATION = 0.72;
@@ -583,11 +585,16 @@ function drawSlideTypography(
   slideElapsed: number,
   globalTime: number,
   isPortrait: boolean,
-  letterboxHeight: number
+  letterboxHeight: number,
+  paused = false
 ) {
   const enterDur = slide.textAnimation === 'typewriter' ? Math.min(slide.duration * 0.68, 3.6) : 0.95;
   const exitDur = 0.5;
-  const enterProgress = Math.max(0, Math.min(1, slideElapsed / Math.max(0.1, enterDur)));
+  // Paused at 00:00 the enter animation has progress 0, which used to hide
+  // the subtitle entirely even with «អក្សររត់៖ បើក» — show it fully.
+  const enterProgress = paused
+    ? 1
+    : Math.max(0, Math.min(1, slideElapsed / Math.max(0.1, enterDur)));
   const exitRemaining = Math.max(0, slide.duration - slideElapsed);
   const exitAlpha = exitRemaining < exitDur ? exitRemaining / exitDur : 1;
 
@@ -761,7 +768,7 @@ function drawSlideTypography(
 
   // Draw Subtext
   if (hasSubtext) {
-    const subAlpha = Math.max(0, Math.min(1, (slideElapsed - 0.35) / 0.65)) * alpha;
+    const subAlpha = (paused ? 1 : Math.max(0, Math.min(1, (slideElapsed - 0.35) / 0.65))) * alpha;
     ctx.save();
     ctx.globalAlpha = subAlpha;
     ctx.font = `400 ${subFontSize}px ${uiFontFamily}`;
@@ -890,6 +897,7 @@ export function renderVideoFrame(params: RenderFrameParams) {
     character3D,
     isSpeaking = false,
     voiceEnergy = 0,
+    paused = false,
   } = params;
 
   const isPortrait = height > width;
@@ -1018,7 +1026,8 @@ export function renderVideoFrame(params: RenderFrameParams) {
     slideElapsed,
     globalTime,
     isPortrait,
-    letterboxHeight
+    letterboxHeight,
+    paused
   );
 
   // Render letterbox bars on top of media & vignette

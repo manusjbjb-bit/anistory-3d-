@@ -1223,6 +1223,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       ? 'អ្នកនិទានរឿងនិយាយជាសំឡេងតែប៉ុណ្ណោះ — គ្មានតួអង្គណាធ្វើមាត់តាមសំឡេងទេ។'
                       : `«${speakerDisplayName}» ជាអ្នកនិយាយ និងធ្វើមាត់តាមសំឡេងក្នុងឈុតនេះ។`}
                   </p>
+                  <p className="text-[11px] leading-relaxed text-zinc-500 break-words">
+                    ច្បាប់អ្នកនិយាយ (ថេរគ្រប់ពេល)៖ អត្ថបទនិទានគ្មានសញ្ញាសម្រង់ «» = អ្នកនិទានរឿង (សំឡេងពិសិដ្ឋតាមលំនាំដើម); អត្ថបទមាន «» = តួអង្គនិយាយផ្ទាល់។
+                  </p>
                 </div>
 
                 <div className="space-y-1">

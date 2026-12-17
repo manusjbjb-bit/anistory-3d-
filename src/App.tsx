@@ -28,6 +28,7 @@ import { ProductionStudioModal } from './components/ProductionStudioModal';
 import { ScriptImportModal } from './components/ScriptImportModal';
 import { SlideInspector } from './components/SlideInspector';
 import { SlideTimeline } from './components/SlideTimeline';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   ANIMATION_LABELS,
   CHARACTER_ARCHETYPES,
@@ -76,6 +77,7 @@ import {
   type NamedProjectMeta,
 } from './utils/auditFixes';
 import {
+  buildFreeScenePrompt,
   buildSlideImagePrompt,
   cancelPendingSceneImages,
   generateSceneImage,
@@ -266,17 +268,13 @@ export default function App() {
   // Free-image auto-generation is armed by a user action (Auto Generate /
   // regenerate) or by reopening the user's own saved project — never by
   // merely loading the bundled demo seed.
-  const [autoImageArmed, setAutoImageArmed] = useState<boolean>(() => {
-    if (isDefaultSeedSlides(slides)) return false;
-    // Sticky failure (audit item 12): if the last run failed/quota-blocked
-    // for this exact slide set, reopening must not silently burn quota —
-    // user taps «សាកម្តងទៀត» to resume.
-    try {
-      const failed = localStorage.getItem(STORAGE_IMAGE_FAILED_KEY);
-      if (failed && failed === slides.map((s) => s.id).join(',')) return false;
-    } catch { /* ignore */ }
-    return true;
-  });
+  // Generation is armed ONLY by an explicit user action (Auto Generate,
+  // per-slide regenerate, QC fix, «សាកម្តងទៀត»). Reloading/reopening a
+  // project — even with missing/stale images or a prompt-version bump —
+  // must never auto-generate (2026-12-18 retest: reload silently replaced
+  // scene images despite the sticky-failure banner). Stale slides are
+  // marked «ត្រូវបង្កើតឡើងវិញ» in the banner instead.
+  const [autoImageArmed, setAutoImageArmed] = useState<boolean>(false);
   const [autoImageRetryTick, setAutoImageRetryTick] = useState(0);
   const autoImageRunningRef = useRef(false);
   const autoImageSessionRef = useRef<Set<string>>(new Set());
@@ -303,8 +301,11 @@ export default function App() {
     if (prevHasGeminiKeyRef.current === hasGeminiKey) return;
     prevHasGeminiKeyRef.current = hasGeminiKey;
     autoImageSessionRef.current.clear();
-    setAutoImageArmed(true);
-    setAutoImageRetryTick((t) => t + 1);
+    // Adding/removing a key changes the desired style, but generation
+    // still waits for the user's tap — mark slides for regeneration.
+    setImageRetryNeeded(
+      'រូបខ្លះត្រូវបង្កើតឡើងវិញតាមរបៀបថ្មី — ចុច «សាកម្តងទៀត» ដើម្បីបង្កើត (មិនដំណើរការស្វ័យប្រវត្តិទេ)'
+    );
   }, [hasGeminiKey]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -365,11 +366,17 @@ export default function App() {
       productionBible ||
       deriveProductionBibleFromSlides(slides, settings.title, settings.storyGenre);
     const nextPortraits: Record<string, string> = {};
-    for (const ch of activeBible.characters) {
-      const pKey = `${ch.archetype}|${ch.age}|${ch.gender}|${ch.clothing}|${ch.appearance?.primaryColor || ''}|${ch.appearance?.costume || ''}`;
-      if (!characterPortraits[ch.id] || portraitKeyRef.current[ch.id] !== pKey) {
-        const imgUrl = renderer.renderCharacterPortrait(ch.archetype, ch.appearance, 320);
-        if (imgUrl) { nextPortraits[ch.id] = imgUrl; portraitKeyRef.current[ch.id] = pKey; }
+    for (const ch of activeBible.characters || []) {
+      if (!ch || !ch.id) continue;
+      try {
+        const pKey = `${ch.archetype}|${ch.age}|${ch.gender}|${ch.clothing}|${ch.appearance?.primaryColor || ''}|${ch.appearance?.costume || ''}`;
+        if (!characterPortraits[ch.id] || portraitKeyRef.current[ch.id] !== pKey) {
+          const imgUrl = renderer.renderCharacterPortrait(ch.archetype || 'male_young', ch.appearance, 320);
+          if (imgUrl) { nextPortraits[ch.id] = imgUrl; portraitKeyRef.current[ch.id] = pKey; }
+        }
+      } catch (err) {
+        // A portrait render failure must never crash the modal/app.
+        console.warn('[Khmer3D] character portrait failed', ch.id, err);
       }
     }
     if (Object.keys(nextPortraits).length > 0) {
@@ -528,6 +535,9 @@ export default function App() {
       );
     if (pending.length === 0) return;
     autoImageRunningRef.current = true;
+    // One-shot: consuming the arm here means later slide edits/reloads
+    // cannot restart generation without a fresh user tap.
+    setAutoImageArmed(false);
     void (async () => {
       let failures = 0;
       let lastGeminiError = '';
@@ -550,11 +560,15 @@ export default function App() {
               imageMode,
               slides.length
             );
-            let seed = idx * 7919 + 13;
-            for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
+            // Seed fixed per main character (not per slide) so the free
+            // model keeps the same person across scenes.
+            let seed = 42;
+            const seedBasis = sl.characterId || sl.characterName || 'story';
+            for (let c = 0; c < seedBasis.length; c++) seed = (seed * 31 + seedBasis.charCodeAt(c)) | 0;
             const result = await generateSceneImage(prompt, settings.aspectRatio, {
               seed,
               mode: imageMode,
+              freePrompt: buildFreeScenePrompt(sl, productionBible, imageMode),
               onStatus: (msg) => {
                 if (epoch === autoImageEpochRef.current) {
                   setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`);
@@ -626,6 +640,7 @@ export default function App() {
               autoImageSessionRef.current.add('__retry_pass_done__');
               autoImageRetryTimerRef.current = window.setTimeout(() => {
                 autoImageRetryTimerRef.current = null;
+                setAutoImageArmed(true);
                 setAutoImageRetryTick((t) => t + 1);
               }, 90_000);
             }
@@ -633,12 +648,8 @@ export default function App() {
             // Keep the Gemini failure visible after Free fallback finishes
             // (2026-12-18: silent fallback hid a free-tier quota=0).
             setAutoImageStatus(`⚠️ ${lastGeminiError} — ឈុតខ្លះប្រើរូបឥតគិតថ្លៃជំនួស (មើលសញ្ញា «ឥតគិតថ្លៃ» លើស្លាយ)`);
-            window.setTimeout(() => setAutoImageRetryTick((t) => t + 1), 500);
           } else {
             setAutoImageStatus(null);
-            // Rescan shortly: slides added/regenerated while this loop ran
-            // were blocked by the running guard and still need images.
-            window.setTimeout(() => setAutoImageRetryTick((t) => t + 1), 500);
           }
         }
       }
@@ -653,6 +664,33 @@ export default function App() {
     autoImageRetryTick,
     hasGeminiKey,
   ]);
+
+  // On load / project open: if slides are missing images or their prompt
+  // version/style is stale, SAY so («ត្រូវបង្កើតឡើងវិញ») — never generate
+  // until the user taps «សាកម្តងទៀត» / regenerate / Auto Generate.
+  const staleCheckRef = useRef<string>('');
+  useEffect(() => {
+    if (autoImageArmed || autoImageRunningRef.current) return;
+    if (isDefaultSeedSlides(slides)) return;
+    const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
+    const desiredStyle = hasGeminiKey ? 'humanlike' : 'cartoon3d';
+    const stale = slides.filter((sl, idx) =>
+      sl.sceneId !== 'pitch-black' &&
+      sl.customImageStyle !== 'user' &&
+      (!sl.customImageUrl ||
+        sl.customImageStyle !== desiredStyle ||
+        sl.customImagePromptKey !==
+          slideImagePromptKey(sl, idx, settings.aspectRatio, productionBible, imageMode, slides.length))
+    ).length;
+    const signature = `${slides.map((s) => s.id).join(',')}|${imageMode}|${stale}`;
+    if (stale > 0 && staleCheckRef.current !== signature) {
+      staleCheckRef.current = signature;
+      setImageRetryNeeded((prev) =>
+        prev ||
+        `រូប ${stale} ឈុតត្រូវបង្កើតឡើងវិញ — ចុច «សាកម្តងទៀត» ដើម្បីបង្កើត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)`
+      );
+    }
+  }, [slides, settings.aspectRatio, productionBible, hasGeminiKey, autoImageArmed]);
 
   useEffect(() => {
     if (document.fonts && document.fonts.ready) {
@@ -841,6 +879,7 @@ export default function App() {
         character3D: character3DRef.current,
         isSpeaking: isPlayingRef.current,
         voiceEnergy: liveVoiceEnergy,
+        paused: !isPlayingRef.current,
       });
 
       return idx;
@@ -1168,7 +1207,7 @@ export default function App() {
     setVoicedSlideIds({});
     setVisualQcMap({});
     setImageRetryNeeded(null);
-    setAutoImageArmed(!isDefaultSeedSlides(proj.slides));
+    setAutoImageArmed(false); // reopening never auto-generates; banner marks stale slides
     currentTimeRef.current = 0;
     setCurrentTime(0);
     setShowProjectsModal(false);
@@ -1199,6 +1238,7 @@ export default function App() {
       const result = await generateSceneImage(prompt, settings.aspectRatio, {
         seed,
         mode: imageMode,
+        freePrompt: buildFreeScenePrompt(sl, productionBible, imageMode),
         onStatus: (msg) => { if (epoch === autoImageEpochRef.current) setAutoImageStatus(msg); },
       });
       if (epoch !== autoImageEpochRef.current) return;
@@ -2123,7 +2163,7 @@ export default function App() {
                             ('appearance' in ch && ch.appearance?.primaryColor) || '#B45309',
                         }}
                       >
-                        {ch.name.slice(0, 1)}
+                        {(ch.name || 'តួ').slice(0, 1)}
                       </span>
                       <span className="truncate">{ch.name}</span>
                     </button>
@@ -2625,6 +2665,7 @@ export default function App() {
 
       {/* Modals */}
       {audioEngineRef.current && (
+        <ErrorBoundary label="នាំចេញវីដេអូ" onClose={() => setShowExportModal(false)} resetKey={showExportModal}>
         <ExportVideoModal
           isOpen={showExportModal}
           onClose={() => setShowExportModal(false)}
@@ -2634,8 +2675,10 @@ export default function App() {
           audioEngine={audioEngineRef.current}
           character3D={character3DRef.current}
         />
+        </ErrorBoundary>
       )}
 
+      <ErrorBoundary label="សរសេរ Script" onClose={() => setShowScriptModal(false)} resetKey={showScriptModal}>
       <ScriptImportModal
         isOpen={showScriptModal}
         onClose={() => setShowScriptModal(false)}
@@ -2643,7 +2686,9 @@ export default function App() {
         currentGenre={settings.storyGenre}
         onImportSlides={handleImportSlides}
       />
+      </ErrorBoundary>
 
+      <ErrorBoundary label="ប្លង់ផលិតកម្ម" onClose={() => setShowProductionModal(false)} resetKey={showProductionModal}>
       <ProductionStudioModal
         isOpen={showProductionModal}
         onClose={() => setShowProductionModal(false)}
@@ -2671,6 +2716,7 @@ export default function App() {
         highlightCharacterId={highlightCharacterId}
         onUpdateBible={handleUpdateBible}
       />
+      </ErrorBoundary>
     </div>
   );
 }

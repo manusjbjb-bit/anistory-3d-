@@ -250,10 +250,34 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
     return () => window.clearTimeout(t);
   }, [isOpen, activeTab, effectiveHighlightId]);
 
-  const effectiveBible = useMemo(
-    () => productionBible || deriveProductionBibleFromSlides(slides, title, genre),
-    [productionBible, slides, title, genre]
-  );
+  const effectiveBible = useMemo(() => {
+    const raw = productionBible || deriveProductionBibleFromSlides(slides, title, genre);
+    // Defensive normalization: a partial/legacy bible (missing arrays or
+    // character fields from an older save) must never crash this modal —
+    // the cast-chip black screen of 2026-12-18.
+    return {
+      ...raw,
+      title: raw.title || title,
+      characters: (Array.isArray(raw.characters) ? raw.characters : [])
+        .filter(Boolean)
+        .map((c, i) => ({
+          ...c,
+          id: c.id || `character-${i + 1}`,
+          name: c.name || 'តួអង្គ',
+          archetype: c.archetype || c.appearance?.archetype || 'male_young',
+          age: c.age || '',
+          gender: c.gender || '',
+          faceDescription: c.faceDescription || '',
+          hairstyle: c.hairstyle || '',
+          clothing: c.clothing || '',
+          bodyProportions: c.bodyProportions || '',
+          skinTone: c.skinTone || '',
+          personality: c.personality || '',
+          referencePrompt: c.referencePrompt || '',
+        })),
+      locations: (Array.isArray(raw.locations) ? raw.locations : []).filter(Boolean),
+    };
+  }, [productionBible, slides, title, genre]);
 
   const qcReports = useMemo(
     () =>
@@ -879,7 +903,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                   backgroundColor: ch.appearance?.primaryColor || '#B45309',
                                 }}
                               >
-                                {ch.name.slice(0, 1)}
+                                {(ch.name || 'តួ').slice(0, 1)}
                               </div>
                               <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9px] font-medium text-amber-200">
                                 រូបយោងមេ
@@ -908,7 +932,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 className="w-full h-full flex flex-col items-center justify-center text-center p-2 text-white"
                                 style={{ backgroundColor: ch.appearance?.primaryColor || '#334155' }}
                               >
-                                <span className="text-4xl font-bold leading-none">{ch.name.slice(0, 1) || '?'}</span>
+                                <span className="text-4xl font-bold leading-none">{(ch.name || '?').slice(0, 1)}</span>
                                 <span className="text-[11px] mt-1.5">មិនទាន់មានរូបយោង</span>
                               </div>
                             )}

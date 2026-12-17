@@ -623,6 +623,27 @@ function profileForActor(actor: Actor, genre: string): Record<string, unknown> {
   };
 }
 
+/** Deterministic genre detection. Daily-life activities (market,
+ * grandmother, school run, rain, home) are «general» unless strong
+ * folktale/horror markers are present — Gemini previously labelled the
+ * Dara daily-life script khmer-folktale (2026-12-18 retest). */
+export function detectStoryGenre(script: string, requestedGenre = 'auto'): string {
+  if (requestedGenre && requestedGenre !== 'auto') return requestedGenre;
+  const text = script || '';
+  const folktale = /ព្រះមហាក្សត្រ|ព្រះរាជ|ព្រះរាជបុត្រ|ប្រាសាទ|អង្គរ|យក្ស|រឿងព្រេង|ទេវកថា|នាងសក់ក្រអូប/.test(text);
+  const horror = /ខ្មោច|វិញ្ញាណ|បន្ទប់លេខ|អាថ៌កំបាំង|រន្ធត់/.test(text);
+  const daily = /ផ្សារ|ជីដូន|ផ្ទះឈើ|កន្ត្រក|ឆ័ត្រ|ភ្លៀង|ទៅសាលា|ដើរទៅ|ញញឹម|អ្នកលក់|បន្លែ|ផ្ទះ|ភូមិ|គ្រួសារ|ម្តាយ|ម្ដាយ|ឪពុក/.test(text);
+  if (horror && !daily) return 'horror';
+  if (folktale) return 'khmer-folktale';
+  if (daily) return 'general';
+  if (horror) return 'horror';
+  if (/មេរៀន|លោកគ្រូ|អ្នកគ្រូ|សិស្ស|រៀនអក្សរ|គន្លឹះ|បង្រៀន/.test(text)) return 'education';
+  if (/វេទមន្ត|នាគ|ទេវតា/.test(text)) return 'fantasy';
+  if (/ស្នេហា|ស្រឡាញ់|គូស្នេហ៍/.test(text)) return 'romance';
+  if (/ប្រយុទ្ធ|ដាវ|សង្គ្រាម/.test(text)) return 'action';
+  return 'general';
+}
+
 function buildLocalScriptAnalysis(
   script: string,
   requestedGenre: string,
@@ -631,22 +652,7 @@ function buildLocalScriptAnalysis(
   const rawLines = splitScriptLines(script);
   const fullText = rawLines.join('\n');
 
-  const detectedGenre =
-    requestedGenre && requestedGenre !== 'auto'
-      ? requestedGenre
-      : /ខ្មោច|វិញ្ញាណ|បន្ទប់លេខ|អាថ៌កំបាំង|រន្ធត់|កញ្ចក់/.test(fullText)
-        ? 'horror'
-        : /ព្រះមហាក្សត្រ|ព្រះរាជ|ប្រាសាទ|អង្គរ|យក្ស|រឿងព្រេង/.test(fullText)
-          ? 'khmer-folktale'
-          : /មេរៀន|សាលារៀន|លោកគ្រូ|អ្នកគ្រូ|សិស្ស|រៀន|គន្លឹះ/.test(fullText)
-            ? 'education'
-            : /វេទមន្ត|នាគ|ទេវតា/.test(fullText)
-              ? 'fantasy'
-              : /ស្នេហា|ស្រឡាញ់|គូស្នេហ៍/.test(fullText)
-                ? 'romance'
-                : /ប្រយុទ្ធ|ដាវ|សង្គ្រាម/.test(fullText)
-                  ? 'action'
-                  : 'general';
+  const detectedGenre = detectStoryGenre(fullText, requestedGenre);
 
   const isHorror = detectedGenre === 'horror';
   const recommendedAmbientMood = isHorror
@@ -1260,12 +1266,19 @@ function ratePercentToMultiplier(rate: string): number {
 const VALID_GENRES = new Set([
   'horror',
   'khmer-folktale',
-  'modern-drama',
+  'general',
+  'education',
+  'fantasy',
   'romance',
   'comedy',
-  'action-adventure',
-  'children-education',
+  'action',
+  'motivation',
 ]);
+const GEMINI_GENRE_MAP: Record<string, string> = {
+  'modern-drama': 'general',
+  'children-education': 'education',
+  'action-adventure': 'action',
+};
 const VALID_MOODS = new Set([
   'rain-ambience',
   'magic-sparkle',
@@ -1595,12 +1608,23 @@ function mergeGeminiEnrichment(
     mergedChars
   );
 
-  const genre = cleanStr(gemini.detectedGenre);
+  const rawGenre = cleanStr(gemini.detectedGenre);
+  const mappedGenre = GEMINI_GENRE_MAP[rawGenre] || rawGenre;
+  // Local deterministic detection wins for daily-life scripts: Gemini
+  // must not re-label market/grandmother/school stories as folktale.
+  const localGenre = cleanStr(local.detectedGenre) || 'general';
+  const slideText = localSlides.map((sl) => cleanStr(sl.text, 500)).join('\n');
+  const genre =
+    localGenre === 'general' || localGenre === 'education'
+      ? detectStoryGenre(slideText, 'auto')
+      : VALID_GENRES.has(mappedGenre)
+        ? mappedGenre
+        : localGenre;
   const mood = cleanStr(gemini.recommendedAmbientMood);
   return {
     ...local,
     title: cleanStr(gemini.title, 200) || local.title,
-    detectedGenre: VALID_GENRES.has(genre) ? genre : local.detectedGenre,
+    detectedGenre: genre,
     recommendedAmbientMood: VALID_MOODS.has(mood) ? mood : local.recommendedAmbientMood,
     characters: mergedChars,
     locations: mergedLocations,
@@ -1645,7 +1669,7 @@ USER'S DIRECTION (most important): «ដូចមនុស្ស» — images mu
 RULES:
 - Return EXACTLY ${beats.length} slides, same order, sceneNumber 1..${beats.length}. Do not rewrite slide text (it is not requested).
 - Use the registry character ids EXACTLY as given; you may add a character only if the script clearly has one missing from the registry.
-- detectedGenre must be one of: horror, khmer-folktale, modern-drama, romance, comedy, action-adventure, children-education. User-selected genre: ${genre || 'auto'} (keep it unless it is "auto").
+- detectedGenre must be one of: general, education, horror, khmer-folktale, fantasy, romance, comedy, action, motivation. Everyday stories (market, family, grandmother, school run, rain, home) are 'general', NOT khmer-folktale, unless kings/temples/ogres/folktale markers appear. User-selected genre: ${genre || 'auto'} (keep it unless it is "auto").
 - recommendedAmbientMood must be one of: rain-ambience, magic-sparkle, horror-wind, sunrise-birds, city-bustle, temple-bells, ocean-waves, soft-piano.
 - locationId: short kebab-case English id for the place (reuse the same id only when it is truly the same place).
 - cameraMovement: one short English phrase such as "slow push-in", "tracking pan following the walk", "gentle orbit", "pull-back reveal", "handheld drift".
