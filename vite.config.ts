@@ -24,8 +24,15 @@ export default defineConfig(() => {
           const distDir = path.resolve(__dirname, 'dist');
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
+          const webDemo = path.resolve(__dirname, 'web-demo');
+          const distWebDemo = path.resolve(distDir, 'web-demo');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          // Publish the standalone HTML web demo alongside the Vite app.
+          // GitHub Pages deploys only dist/, so source files outside public/ must be copied here.
+          if (fs.existsSync(distDir) && fs.existsSync(webDemo)) {
+            fs.cpSync(webDemo, distWebDemo, {recursive: true, force: true});
           }
         },
       },
