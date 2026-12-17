@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Crown, FileText, Heart, Loader2, Lock, Sparkles, Trash2, Users, X } from 'lucide-react';
 import {
   CHARACTER_ARCHETYPES,
@@ -9,6 +9,7 @@ import {
   STORY_GENRE_LABELS,
 } from '../data/storySlides';
 import { getStoredGeminiApiKey, parseScriptAuto, saveGeminiApiKey } from '../utils/browserAi';
+import { normalizeProductionSheet } from '../utils/auditFixes';
 import type {
   AmbientMood,
   CameraMotionType,
@@ -32,7 +33,7 @@ interface ScriptImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentSlides: SlideItem[];
-  /** Current project genre — modal must reflect it on open (audit fix). */
+  /** Previous project genre — intentionally NOT inherited by the selector. */
   currentGenre?: StoryGenre;
   onImportSlides: (
     newSlides: SlideItem[],
@@ -281,11 +282,19 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   isOpen,
   onClose,
   currentSlides,
-  currentGenre,
   onImportSlides,
 }) => {
   const [rawScript, setRawScript] = useState('');
   const [selectedGenre, setSelectedGenre] = useState<StoryGenre>('auto');
+  // A NEW script defaults to «ស្វ័យប្រវត្តិ» — never inherit the previous
+  // project's detected genre (2026-12-18 retest: selector stayed on
+  // «រឿងព្រេងនិទាន» from the prior project). Only an explicit user choice
+  // (selector or sample chip) this session is kept across modal opens.
+  const genreChosenRef = useRef(false);
+  const chooseGenre = (genre: StoryGenre) => {
+    genreChosenRef.current = true;
+    setSelectedGenre(genre);
+  };
   const [autoGenerateVoice, setAutoGenerateVoice] = useState(true);
   const [enable3DCharacters, setEnable3DCharacters] = useState(true);
   const [lockHotelReferenceCast, setLockHotelReferenceCast] = useState(false);
@@ -310,9 +319,9 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
       // Locked hotel cast is opt-in per script, never inherited from a
       // previous modal session (2026-12-18 character-definition check).
       setLockHotelReferenceCast(false);
-      if (currentGenre) setSelectedGenre(currentGenre);
+      if (!genreChosenRef.current) setSelectedGenre('auto');
     }
-  }, [isOpen, currentSlides, currentGenre]);
+  }, [isOpen, currentSlides]);
 
   if (!isOpen) return null;
 
@@ -752,10 +761,10 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
             cameraShot = idx % 2 === 0 ? 'medium' : 'closeup';
           }
 
-          const production =
-            item.production && typeof item.production === 'object'
-              ? (item.production as ShotProductionSheet)
-              : undefined;
+          const production = normalizeProductionSheet(
+            item.production,
+            idx
+          ) as ShotProductionSheet | undefined;
 
           const resolvedSpeakerId =
             rawSpeakerRole === 'narrator'
@@ -986,7 +995,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
               <select
                 value={selectedGenre}
                 disabled={isBusy}
-                onChange={(e) => setSelectedGenre(e.target.value as StoryGenre)}
+                onChange={(e) => chooseGenre(e.target.value as StoryGenre)}
                 className="w-full px-3 min-h-[42px] text-xs text-zinc-100 bg-[#0A0A0E] border border-white/[0.12] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
               >
                 {(Object.keys(STORY_GENRE_LABELS) as StoryGenre[]).map((g) => (
@@ -1002,7 +1011,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={() => {
-                  setSelectedGenre('khmer-folktale');
+                  chooseGenre('khmer-folktale');
                   setRawScript(SAMPLE_KHMER_FOLKTALE_SCRIPT);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 min-h-[36px] text-[11px] font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
@@ -1014,7 +1023,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={() => {
-                  setSelectedGenre('education');
+                  chooseGenre('education');
                   setRawScript(SAMPLE_EDUCATION_SCRIPT);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 min-h-[36px] text-[11px] font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
@@ -1026,7 +1035,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={() => {
-                  setSelectedGenre('romance');
+                  chooseGenre('romance');
                   setRawScript(SAMPLE_LIFE_STORY_SCRIPT);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 min-h-[36px] text-[11px] font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
@@ -1038,7 +1047,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={() => {
-                  setSelectedGenre('horror');
+                  chooseGenre('horror');
                   setRawScript(SAMPLE_HORROR_SCRIPT);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 min-h-[36px] text-[11px] font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
@@ -1049,7 +1058,11 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() => setRawScript('')}
+                onClick={() => {
+                  setRawScript('');
+                  genreChosenRef.current = false;
+                  setSelectedGenre('auto');
+                }}
                 title="សម្អាតអត្ថបទ"
                 className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] text-zinc-400 hover:text-rose-300 bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-40 rounded-md transition-colors cursor-pointer"
               >

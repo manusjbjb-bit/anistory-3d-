@@ -16,7 +16,14 @@ import type {
   StoryGenre,
   VisualQcResult,
 } from '../types/studio';
-import { dedupeLocations, hasDialogueQuotes } from './auditFixes';
+import {
+  dedupeLocations,
+  hasDialogueQuotes,
+  legacyText,
+  normalizeProductionBible,
+  normalizeProductionSheet,
+  normalizeSlides,
+} from './auditFixes';
 
 const PLAIN_STUDIO_SCENES = new Set(['minimal-studio', 'clean-corporate', 'warm-aurora', 'pitch-black']);
 
@@ -26,8 +33,8 @@ const DEFAULT_NEGATIVE_PROMPT =
 const SCENE_LABEL_MAP = new Map(SCENE_ASSETS.map((s) => [s.id, s.labelKm]));
 
 /** Strip raw internal IDs ("ដារ៉ា [char_x1]", "char_x1") from display text. */
-function displayName(raw: string | undefined | null, fallback: string): string {
-  const cleaned = (raw || '')
+function displayName(raw: unknown, fallback: string): string {
+  const cleaned = legacyText(raw)
     .replace(/\s*\[(?:char_|CHAR_|loc_)[^\]]*\]/g, '')
     .trim();
   if (!cleaned || /^(?:char_|CHAR_|loc_)/.test(cleaned)) return fallback;
@@ -39,9 +46,10 @@ function profileById(
   id: string | undefined
 ): CharacterProfile | undefined {
   if (!id) return undefined;
+  const characters = Array.isArray(bible?.characters) ? bible.characters : [];
   return (
-    bible?.characters.find((c) => c.id === id) ||
-    (bible?.characters.some((c) => c.id.startsWith('CHAR_0'))
+    characters.find((c) => c.id === id) ||
+    (characters.some((c) => typeof c.id === 'string' && c.id.startsWith('CHAR_0'))
       ? LOCKED_HOTEL_CHAR_MAP.get(id)
       : undefined)
   );
@@ -69,16 +77,17 @@ export function resolveSpeakerDisplayName(
  * 16-field Scene Automation sheet derived cleanly from its 3D state & Locked Character IDs.
  */
 export function ensureShotProductionSheet(
-  slide: SlideItem,
+  rawSlide: SlideItem,
   index: number,
-  bible?: ProductionBible | null
+  rawBible?: ProductionBible | null
 ): ShotProductionSheet {
-  if (slide.production && slide.production.imagePrompt && slide.production.imageToVideoPrompt) {
-    return {
-      ...slide.production,
-      sceneNumber: index + 1,
-    };
-  }
+  // Legacy/Gemini sheets may carry array/object fields (soundEffects was
+  // an array from the Gemini merge and crashed Production Studio via
+  // sanitizeVisibleText: "t.split is not a function"). Normalize first,
+  // then merge the existing sheet over a generated complete sheet.
+  const slide = normalizeSlides([rawSlide])[0] || rawSlide;
+  const bible = rawBible ? normalizeProductionBible(rawBible) : rawBible;
+  const existing = normalizeProductionSheet(slide.production, index);
 
   const sceneLabel = SCENE_LABEL_MAP.get(slide.sceneId) || slide.sceneId;
   const primaryId = slide.characterId || slide.characterAppearance?.id || '';
@@ -195,7 +204,7 @@ export function ensureShotProductionSheet(
   const imagePrompt = `High-quality cinematic 3D cartoon animation still frame (16:9 widescreen, Pixar/DreamWorks feature film style, strict Character Reference sheet identity lock — do NOT generate a new face or outfit): ${identityText}${secIdentityText}${tertIdentityText}. Action: ${characterActions || 'Environment establishing shot'}. Facial expression: ${facialExpressions || 'Atmospheric'}. Setting: ${backgroundDescription}. Camera: ${cameraAngle}. Lighting: ${lighting}. Consistent character identity, expressive eyes, rich 3D textures.`;
   const imageToVideoPrompt = `Smooth 3D cartoon animation clip (${slide.duration.toFixed(1)}s) maintaining exact locked Character Reference appearance (${lockedIds || charName}): ${characterActions || 'Atmospheric camera motion'}. ${lipSyncDirective}. Camera: ${cameraMovement}. Soft cloth/hair secondary motion, ${lighting}${weather}.`;
 
-  return {
+  const generated: ShotProductionSheet = {
     sceneNumber: index + 1,
     sceneTitle: slide.isTitleCard
       ? `ចំណងជើង · ${slide.text.slice(0, 36)}`
@@ -214,6 +223,17 @@ export function ensureShotProductionSheet(
     imageToVideoPrompt,
     negativePrompt: DEFAULT_NEGATIVE_PROMPT,
   };
+  if (!existing) return generated;
+  const merged: Record<string, unknown> = { ...generated };
+  for (const [key, value] of Object.entries(existing)) {
+    if (key === 'charactersPresent') {
+      if (Array.isArray(value) && value.length > 0) merged[key] = value;
+    } else if (typeof value === 'string' && value.trim()) {
+      merged[key] = value;
+    }
+  }
+  merged.sceneNumber = index + 1;
+  return merged as unknown as ShotProductionSheet;
 }
 
 /**
@@ -221,10 +241,11 @@ export function ensureShotProductionSheet(
  * without running the AI Master Script parser yet.
  */
 export function deriveProductionBibleFromSlides(
-  slides: SlideItem[],
+  rawSlides: SlideItem[],
   title: string,
   genre: StoryGenre
 ): ProductionBible {
+  const slides = normalizeSlides(rawSlides);
   const charMap = new Map<string, CharacterProfile>();
   const locMap = new Map<string, LocationProfile>();
   let usesLockedSheet = false;
@@ -246,7 +267,7 @@ export function deriveProductionBibleFromSlides(
       usesLockedSheet = true;
       return;
     }
-    const name = nameCandidate?.trim() || CHARACTER_ARCHETYPES[safeArch].shortKm;
+    const name = legacyText(nameCandidate).trim() || CHARACTER_ARCHETYPES[safeArch].shortKm;
     const id = resolvedId || `char_${safeArch}_${name.toLowerCase()}`;
     if (charMap.has(id)) return;
 
@@ -348,12 +369,14 @@ export function deriveProductionBibleFromSlides(
  * 6. Visual Quality & Prompt Completeness (Image / I2V / Negative Prompts)
  */
 export function runAutomaticQc(
-  slides: SlideItem[],
-  bible: ProductionBible | null,
+  rawSlides: SlideItem[],
+  rawBible: ProductionBible | null,
   voicedSlideIds: Record<string, number>,
   storyNarrationDuration: number | null,
   visualQcMap?: Record<string, VisualQcResult>
 ): ShotQcReport[] {
+  const slides = normalizeSlides(rawSlides);
+  const bible = rawBible ? normalizeProductionBible(rawBible) : rawBible;
   const studioRequested = Boolean(bible?.sourceScript && /ស្ទូឌីយោ|studio/i.test(bible.sourceScript));
   // Location checks run against deduped locations (one per scene place
   // actually used), so a bible carrying Gemini+local duplicates does not
@@ -398,14 +421,14 @@ export function runAutomaticQc(
         key: 'characterIdentity',
         label: 'អត្តសញ្ញាណតួអង្គ 3D (Visual Identity)',
         status: 'pass',
-        detail: `បានផ្ទៀងផ្ទាត់រូប 3D (${visualQc.identityScore}/100) · ${boundNames.join(' + ') || displayName(slide.characterName, 'តួអង្គ')}`,
+        detail: `បានផ្ទៀងផ្ទាត់រូប 3D (${Number(visualQc.identityScore) || 0}/100) · ${boundNames.join(' + ') || displayName(slide.characterName, 'តួអង្គ')}`,
       });
     } else if (visualQc?.referenceChecked && !visualQc.identityPassed) {
       checks.push({
         key: 'characterIdentity',
         label: 'អត្តសញ្ញាណតួអង្គ 3D (Visual Identity)',
         status: 'warn',
-        detail: `រកឃើញភាពខុសពីរូបយោង (${visualQc.identityScore}/100) · ត្រូវជួសជុល 3D Rig ឬ Regenerate`,
+        detail: `រកឃើញភាពខុសពីរូបយោង (${Number(visualQc.identityScore) || 0}/100) · ត្រូវជួសជុល 3D Rig ឬ Regenerate`,
       });
     } else {
       checks.push({
@@ -557,10 +580,12 @@ export function runAutomaticQc(
  * Image Prompts, Image-to-Video Prompts, Negative Prompts, and QC Audit Summary.
  */
 export function buildProductionMarkdown(
-  bible: ProductionBible,
-  slides: SlideItem[],
+  rawBible: ProductionBible,
+  rawSlides: SlideItem[],
   qcReports: ShotQcReport[]
 ): string {
+  const bible = normalizeProductionBible(rawBible) || rawBible;
+  const slides = normalizeSlides(rawSlides);
   const lines: string[] = [];
   lines.push(`# 3D CARTOON ANIMATION PRODUCTION BOOK: ${bible.title}`);
   lines.push(`- **Genre**: ${bible.genre}`);

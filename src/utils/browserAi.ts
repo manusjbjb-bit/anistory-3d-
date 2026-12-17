@@ -1557,9 +1557,15 @@ function mergeGeminiEnrichment(
       cameraMovement:
         cleanStr(gs.cameraMovement, 300) || cleanStr(localProd.cameraMovement, 300),
       lighting: cleanStr(gs.lighting, 300) || cleanStr(localProd.lighting, 300),
+      // ShotProductionSheet.soundEffects is a STRING; the Gemini schema
+      // returns an array — joining here prevents the Production Studio
+      // crash ("t.split is not a function", 2026-12-18 retest).
       soundEffects: cleanStrArray(gs.soundEffects, 8, 80).length
-        ? cleanStrArray(gs.soundEffects, 8, 80)
-        : localProd.soundEffects,
+        ? cleanStrArray(gs.soundEffects, 8, 80).join(', ')
+        : cleanStr(localProd.soundEffects, 300) ||
+          (Array.isArray(localProd.soundEffects)
+            ? cleanStrArray(localProd.soundEffects, 8, 80).join(', ')
+            : ''),
       imagePrompt,
       imageToVideoPrompt:
         cleanStr(gs.imageToVideoPrompt, 1400) || cleanStr(localProd.imageToVideoPrompt, 1400),

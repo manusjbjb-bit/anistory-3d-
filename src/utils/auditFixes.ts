@@ -751,3 +751,388 @@ export function resolveVoiceChoice(
   }
   return 'km-KH-PisethNeural';
 }
+
+/* ------------------------------------------------------------------ */
+/* 6. Legacy / partial saved-state normalization                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Coerce any legacy JSON value to display text. Strings pass through,
+ * numbers/booleans stringify, arrays of scalars join (Gemini production
+ * sheets store soundEffects as an ARRAY — rendering it through a
+ * string-only helper crashed Production Studio with
+ * "TypeError: t.split is not a function", 2026-12-18 retest), and
+ * objects/null fall back instead of crashing React as invalid children.
+ */
+export function legacyText(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((entry) => legacyText(entry).trim())
+      .filter(Boolean);
+    return parts.length > 0 ? parts.join(', ') : fallback;
+  }
+  return fallback;
+}
+
+export function legacyStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((entry) => legacyText(entry).trim()).filter(Boolean);
+  }
+  const single = legacyText(value).trim();
+  return single ? [single] : [];
+}
+
+function legacyNumber(value: unknown, fallback: number): number {
+  const n = typeof value === 'string' ? Number(value) : (value as number);
+  return typeof n === 'number' && Number.isFinite(n) ? n : fallback;
+}
+
+function legacyBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function recordList(value: unknown): AnyRecord[] {
+  if (Array.isArray(value)) {
+    return value.filter(
+      (entry): entry is AnyRecord =>
+        Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry)
+    );
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value as AnyRecord).filter(
+      (entry): entry is AnyRecord =>
+        Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry)
+    );
+  }
+  return [];
+}
+
+const VALID_ARCHETYPES = new Set([
+  'narrator', 'male_young', 'male_old', 'female_young', 'female_old',
+  'child', 'king', 'queen', 'monster_giant', 'ghost_female',
+]);
+const VALID_COSTUMES = new Set([
+  'modern', 'khmer-traditional', 'royal-khmer', 'school', 'hero-adventure',
+  'fantasy-mage', 'horror-ghost', 'hotel-owner', 'hotel-boy', 'hotel-maid',
+]);
+const VALID_GENRES = new Set([
+  'auto', 'general', 'khmer-folktale', 'education', 'motivation',
+  'romance', 'fantasy', 'comedy', 'action', 'horror',
+]);
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+function normalizeAppearance(
+  raw: unknown,
+  fallback: { id: string; name: string; archetype: string }
+): AnyRecord {
+  const app = asRecord(raw);
+  const archetype = VALID_ARCHETYPES.has(cleanStr(app.archetype))
+    ? cleanStr(app.archetype)
+    : fallback.archetype;
+  return {
+    id: cleanStr(app.id) || fallback.id,
+    name: legacyText(app.name).trim() || fallback.name,
+    archetype,
+    costume: VALID_COSTUMES.has(cleanStr(app.costume)) ? cleanStr(app.costume) : 'modern',
+    primaryColor: HEX_RE.test(cleanStr(app.primaryColor)) ? cleanStr(app.primaryColor) : '#2563EB',
+    accentColor: HEX_RE.test(cleanStr(app.accentColor)) ? cleanStr(app.accentColor) : '#F59E0B',
+    ...(HEX_RE.test(cleanStr(app.hairColor)) ? { hairColor: cleanStr(app.hairColor) } : {}),
+  };
+}
+
+/** Normalize one character profile from any saved/imported shape. */
+export function normalizeCharacterProfile(raw: unknown, index = 0): AnyRecord {
+  const ch = asRecord(raw);
+  const name = legacyText(ch.name).trim() || 'តួអង្គ';
+  const id = cleanStr(ch.id) || `character-${index + 1}`;
+  const archetype = VALID_ARCHETYPES.has(cleanStr(ch.archetype))
+    ? cleanStr(ch.archetype)
+    : VALID_ARCHETYPES.has(cleanStr(asRecord(ch.appearance).archetype))
+      ? cleanStr(asRecord(ch.appearance).archetype)
+      : 'male_young';
+  return {
+    id,
+    name,
+    archetype,
+    age: legacyText(ch.age).trim(),
+    gender: legacyText(ch.gender).trim(),
+    faceDescription: legacyText(ch.faceDescription),
+    hairstyle: legacyText(ch.hairstyle),
+    clothing: legacyText(ch.clothing),
+    bodyProportions: legacyText(ch.bodyProportions),
+    skinTone: legacyText(ch.skinTone),
+    personality: legacyText(ch.personality),
+    referencePrompt: legacyText(ch.referencePrompt),
+    appearance: normalizeAppearance(ch.appearance, { id, name, archetype }),
+    ...(typeof ch.portraitDataUrl === 'string' && ch.portraitDataUrl
+      ? { portraitDataUrl: ch.portraitDataUrl }
+      : {}),
+    ...(typeof ch.referenceImageUrl === 'string' && ch.referenceImageUrl
+      ? { referenceImageUrl: ch.referenceImageUrl }
+      : {}),
+    ...(typeof ch.referenceCropIndex === 'number' && Number.isFinite(ch.referenceCropIndex)
+      ? { referenceCropIndex: ch.referenceCropIndex }
+      : {}),
+    ...(typeof ch.lockedIdentity === 'boolean' ? { lockedIdentity: ch.lockedIdentity } : {}),
+  };
+}
+
+/**
+ * Normalize a production bible from localStorage / a named project / an
+ * import. Returns null only when there is no bible object at all, so the
+ * caller can derive one from slides. Characters/locations may be arrays
+ * or id-keyed objects in legacy saves; every text field is coerced.
+ */
+export function normalizeProductionBible(
+  raw: unknown,
+  fallbackTitle = '',
+  fallbackGenre = 'general'
+): ProductionBible | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const bible = raw as AnyRecord;
+  const genre = VALID_GENRES.has(cleanStr(bible.genre))
+    ? cleanStr(bible.genre)
+    : VALID_GENRES.has(fallbackGenre)
+      ? fallbackGenre
+      : 'general';
+  return {
+    title: legacyText(bible.title).trim() || fallbackTitle,
+    genre: genre as ProductionBible['genre'],
+    ...(legacyText(bible.sourceScript)
+      ? { sourceScript: legacyText(bible.sourceScript) }
+      : {}),
+    ...(typeof bible.characterReferenceSheetUrl === 'string' &&
+    bible.characterReferenceSheetUrl
+      ? { characterReferenceSheetUrl: bible.characterReferenceSheetUrl }
+      : {}),
+    characters: recordList(bible.characters).map((ch, i) =>
+      normalizeCharacterProfile(ch, i)
+    ) as unknown as ProductionBible['characters'],
+    locations: recordList(bible.locations).map((loc, i) => ({
+      id: cleanStr(loc.id) || `loc_${cleanStr(loc.sceneId) || i + 1}`,
+      name: legacyText(loc.name).trim() || cleanStr(loc.sceneId),
+      sceneId: cleanStr(loc.sceneId),
+      description: legacyText(loc.description),
+      lighting: legacyText(loc.lighting),
+      atmosphere: legacyText(loc.atmosphere),
+    })),
+    generatedAt: legacyText(bible.generatedAt) || new Date(0).toISOString(),
+    ...(legacyText(bible.characterCheckText)
+      ? { characterCheckText: legacyText(bible.characterCheckText) }
+      : {}),
+  };
+}
+
+/** Normalize one shot production sheet (soundEffects array -> string). */
+export function normalizeProductionSheet(raw: unknown, index = 0): AnyRecord | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const prod = raw as AnyRecord;
+  return {
+    sceneNumber: legacyNumber(prod.sceneNumber, index + 1),
+    sceneTitle: legacyText(prod.sceneTitle),
+    location: legacyText(prod.location),
+    ...(cleanStr(prod.locationId) ? { locationId: cleanStr(prod.locationId) } : {}),
+    charactersPresent: legacyStringArray(prod.charactersPresent),
+    characterActions: legacyText(prod.characterActions),
+    facialExpressions: legacyText(prod.facialExpressions),
+    backgroundDescription: legacyText(prod.backgroundDescription),
+    cameraAngle: legacyText(prod.cameraAngle),
+    cameraMovement: legacyText(prod.cameraMovement),
+    lighting: legacyText(prod.lighting),
+    soundEffects: legacyText(prod.soundEffects),
+    imagePrompt: legacyText(prod.imagePrompt),
+    imageToVideoPrompt: legacyText(prod.imageToVideoPrompt),
+    negativePrompt: legacyText(prod.negativePrompt),
+  };
+}
+
+const VALID_TEXT_ANIMATIONS = new Set([
+  'fade-up', 'typewriter', 'zoom-cinematic', 'glitch-horror', 'slide-left',
+  'blur-reveal', 'blood-drop',
+]);
+const VALID_CAMERA_MOTIONS = new Set([
+  'zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift', 'horror-shake', 'static',
+]);
+const VALID_TRANSITIONS = new Set(['crossfade', 'dip-black', 'glitch-flash', 'slide-push']);
+const VALID_GRADES = new Set([
+  'natural', 'golden-sun', 'ocean-calm', 'clean-studio', 'cold-moon',
+  'warm-hotel', 'blood-crimson', 'fog-dawn', 'pitch-black',
+]);
+const VALID_ACTIONS = new Set([
+  'talk', 'explain', 'teach', 'study', 'work', 'drink', 'eat', 'cook',
+  'sleep', 'wake-up', 'sweep', 'farm', 'play', 'cry', 'pray', 'carry',
+  'sit-talk', 'walk', 'run', 'sampeah', 'knock', 'fight', 'cast-magic',
+  'romance', 'laugh', 'think', 'happy', 'wave', 'sad', 'surprised',
+  'angry', 'scared', 'none',
+]);
+
+function normalizeStageDirection(raw: unknown): AnyRecord | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const sd = raw as AnyRecord;
+  const out: AnyRecord = {};
+  for (const slot of ['primary', 'secondary', 'tertiary'] as const) {
+    const actor = asRecord(sd[slot]);
+    if (Object.keys(actor).length === 0) continue;
+    const clean: AnyRecord = {};
+    for (const [key, value] of Object.entries(actor)) {
+      if (key === 'customMotion' || key === 'customProp') {
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          clean[key] = value;
+        }
+      } else if (typeof value === 'string') {
+        clean[key] = value;
+      }
+    }
+    out[slot] = clean;
+  }
+  for (const key of ['timeOfDay', 'weather', 'interaction'] as const) {
+    if (typeof sd[key] === 'string') out[key] = sd[key];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Normalize one slide; returns null for non-object entries. */
+export function normalizeSlideItem(raw: unknown, index = 0): SlideItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const sl = raw as AnyRecord;
+  const archetype = VALID_ARCHETYPES.has(cleanStr(sl.characterArchetype))
+    ? cleanStr(sl.characterArchetype)
+    : 'narrator';
+  const slotArchetype = (value: unknown): string =>
+    cleanStr(value) === 'none' || VALID_ARCHETYPES.has(cleanStr(value))
+      ? cleanStr(value)
+      : 'none';
+  const slotAppearance = (value: unknown, idValue: unknown): AnyRecord | undefined => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const app = value as AnyRecord;
+    return normalizeAppearance(app, {
+      id: cleanStr(app.id) || cleanStr(idValue) || `character-${index + 1}`,
+      name: legacyText(app.name).trim() || 'តួអង្គ',
+      archetype: VALID_ARCHETYPES.has(cleanStr(app.archetype))
+        ? cleanStr(app.archetype)
+        : 'male_young',
+    });
+  };
+  const duration = legacyNumber(sl.duration, 5);
+  const slide: AnyRecord = {
+    id: cleanStr(sl.id) || `slide-${index + 1}`,
+    kicker: legacyText(sl.kicker),
+    text: legacyText(sl.text),
+    duration: Math.min(120, Math.max(0.5, duration)),
+    sceneId: cleanStr(sl.sceneId) || 'khmer-village',
+    textAnimation: VALID_TEXT_ANIMATIONS.has(cleanStr(sl.textAnimation))
+      ? cleanStr(sl.textAnimation)
+      : 'fade-up',
+    cameraMotion: VALID_CAMERA_MOTIONS.has(cleanStr(sl.cameraMotion))
+      ? cleanStr(sl.cameraMotion)
+      : 'zoom-in',
+    transition: VALID_TRANSITIONS.has(cleanStr(sl.transition))
+      ? cleanStr(sl.transition)
+      : 'crossfade',
+    colorGrade: VALID_GRADES.has(cleanStr(sl.colorGrade)) ? cleanStr(sl.colorGrade) : 'natural',
+    sfx: cleanStr(sl.sfx) || 'none',
+    speakerRole: cleanStr(sl.speakerRole) === 'character' ? 'character' : 'narrator',
+    characterArchetype: archetype,
+    secondaryArchetype: slotArchetype(sl.secondaryArchetype),
+    tertiaryArchetype: slotArchetype(sl.tertiaryArchetype),
+    characterAction: VALID_ACTIONS.has(cleanStr(sl.characterAction))
+      ? cleanStr(sl.characterAction)
+      : 'talk',
+    textPosition: ['top', 'center', 'bottom'].includes(cleanStr(sl.textPosition))
+      ? cleanStr(sl.textPosition)
+      : 'bottom',
+    fontSize: Math.min(2, Math.max(0.5, legacyNumber(sl.fontSize, 1))),
+    textColor: legacyText(sl.textColor).trim() || '#ffffff',
+  };
+  const optionalStrings = [
+    'subtext', 'customImageUrl', 'customImagePromptKey', 'imageErrorNote',
+    'speakerCharacterId', 'characterId', 'secondaryCharacterId',
+    'tertiaryCharacterId', 'characterName', 'voiceName', 'voiceStyle',
+    'cameraShot',
+  ] as const;
+  for (const key of optionalStrings) {
+    const value = legacyText(sl[key]).trim();
+    if (value) slide[key] = value;
+  }
+  if (['humanlike', 'cartoon3d', 'user'].includes(cleanStr(sl.customImageStyle))) {
+    slide.customImageStyle = cleanStr(sl.customImageStyle);
+  }
+  if (['gemini', 'pollinations', 'user'].includes(cleanStr(sl.imageProvider))) {
+    slide.imageProvider = cleanStr(sl.imageProvider);
+  }
+  for (const key of ['showNarratorCharacter', 'showCharacter', 'isTitleCard', 'flickerLight'] as const) {
+    if (typeof sl[key] === 'boolean') slide[key] = sl[key];
+  }
+  for (const key of ['secondaryAction', 'tertiaryAction'] as const) {
+    if (VALID_ACTIONS.has(cleanStr(sl[key]))) slide[key] = cleanStr(sl[key]);
+  }
+  const primaryAppearance = slotAppearance(sl.characterAppearance, sl.characterId);
+  if (primaryAppearance) slide.characterAppearance = primaryAppearance;
+  const secondaryAppearance = slotAppearance(sl.secondaryAppearance, sl.secondaryCharacterId);
+  if (secondaryAppearance) slide.secondaryAppearance = secondaryAppearance;
+  const tertiaryAppearance = slotAppearance(sl.tertiaryAppearance, sl.tertiaryCharacterId);
+  if (tertiaryAppearance) slide.tertiaryAppearance = tertiaryAppearance;
+  const stageDirection = normalizeStageDirection(sl.stageDirection);
+  if (stageDirection) slide.stageDirection = stageDirection;
+  const production = normalizeProductionSheet(sl.production, index);
+  if (production) slide.production = production;
+  return slide as unknown as SlideItem;
+}
+
+/** Normalize a slide list from any saved/imported shape. */
+export function normalizeSlides(raw: unknown): SlideItem[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SlideItem[] = [];
+  raw.forEach((entry, index) => {
+    const slide = normalizeSlideItem(entry, index);
+    if (!slide) return;
+    if (seen.has(slide.id)) slide.id = `${slide.id}-${index + 1}`;
+    seen.add(slide.id);
+    out.push(slide);
+  });
+  return out;
+}
+
+/** Normalize project settings against defaults (legacy saves). */
+export function normalizeProjectSettings(
+  raw: unknown,
+  defaults: ProjectSettings
+): ProjectSettings {
+  const s = asRecord(raw);
+  const num = (value: unknown, fallback: number) =>
+    Math.min(1, Math.max(0, legacyNumber(value, fallback)));
+  return {
+    ...defaults,
+    title: legacyText(s.title).trim() || defaults.title,
+    episode: legacyText(s.episode).trim() || defaults.episode,
+    storyGenre: (VALID_GENRES.has(cleanStr(s.storyGenre))
+      ? cleanStr(s.storyGenre)
+      : defaults.storyGenre) as ProjectSettings['storyGenre'],
+    ambientMood: (['warm-calm', 'clean-focus', 'horror-drone', 'none'].includes(
+      cleanStr(s.ambientMood)
+    )
+      ? cleanStr(s.ambientMood)
+      : defaults.ambientMood) as ProjectSettings['ambientMood'],
+    aspectRatio: cleanStr(s.aspectRatio) === '9:16' ? '9:16' : '16:9',
+    show3DCharacters: legacyBool(s.show3DCharacters, defaults.show3DCharacters),
+    visualMode: cleanStr(s.visualMode) === 'procedural3d' ? 'procedural3d' : 'ai3d',
+    letterbox: legacyBool(s.letterbox, defaults.letterbox),
+    filmGrain: legacyBool(s.filmGrain, defaults.filmGrain),
+    dustParticles: legacyBool(s.dustParticles, defaults.dustParticles),
+    voiceVolume: num(s.voiceVolume, defaults.voiceVolume),
+    ambientDroneVolume: num(s.ambientDroneVolume, defaults.ambientDroneVolume),
+    sfxVolume: num(s.sfxVolume, defaults.sfxVolume),
+    customAudioVolume: num(s.customAudioVolume, defaults.customAudioVolume),
+    muted: legacyBool(s.muted, defaults.muted),
+    showSubtitles: legacyBool(s.showSubtitles, defaults.showSubtitles ?? true),
+    voiceChoice: (['auto', 'km-KH-PisethNeural', 'km-KH-SreymomNeural'].includes(
+      cleanStr(s.voiceChoice)
+    )
+      ? cleanStr(s.voiceChoice)
+      : 'auto') as ProjectSettings['voiceChoice'],
+  };
+}

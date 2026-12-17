@@ -71,7 +71,10 @@ import {
   deleteNamedProject,
   listNamedProjects,
   loadNamedProject,
+  normalizeProductionBible,
+  normalizeProjectSettings,
   normalizeSlideSpeakers,
+  normalizeSlides,
   repairSlidesAfterCharacterDelete,
   saveNamedProject,
   type NamedProjectMeta,
@@ -164,8 +167,8 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_SLIDES_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as SlideItem[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        const parsed = normalizeSlides(JSON.parse(saved));
+        if (parsed.length > 0) {
           // Seamlessly upgrade older 13-slide default Room 7 cache to the repaired 18-scene locked-cast version
           // while NEVER deleting or overwriting any custom user script!
           const isLegacyDefaultRoom7 =
@@ -189,7 +192,7 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_SETTINGS_KEY);
       if (saved) {
-        return { ...DEFAULT_PROJECT_SETTINGS, ...JSON.parse(saved) };
+        return normalizeProjectSettings(JSON.parse(saved), DEFAULT_PROJECT_SETTINGS);
       }
     } catch {
       // Fallback to defaults
@@ -211,7 +214,9 @@ export default function App() {
   const [imageRetryNeeded, setImageRetryNeeded] = useState<string | null>(() => {
     try {
       const failed = localStorage.getItem(STORAGE_IMAGE_FAILED_KEY);
-      if (failed && failed === slides.map((s) => s.id).join(',')) {
+      const allHaveImages =
+        slides.length > 0 && slides.every((s) => Boolean(s.customImageUrl));
+      if (failed && !allHaveImages && failed === slides.map((s) => s.id).join(',')) {
         return 'រូបខ្លះបង្កើតមិនបានលើកមុន ឬម៉ាស៊ីនរូបរវល់ — ចុច «សាកម្តងទៀត» ដើម្បីបន្ត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)';
       }
     } catch { /* ignore */ }
@@ -222,7 +227,11 @@ export default function App() {
   const [productionBible, setProductionBible] = useState<ProductionBible | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_BIBLE_KEY);
-      if (saved) return JSON.parse(saved) as ProductionBible;
+      if (saved) {
+        const normalized = normalizeProductionBible(JSON.parse(saved));
+        if (normalized) return normalized;
+        if (localStorage.getItem(STORAGE_SLIDES_KEY)) return null;
+      }
       // Saved slides without a saved bible = a user story: derive its cast
       // from the slides, never substitute the hotel cast. The hotel bible
       // is only for the untouched demo seed (no saved slides either).
@@ -614,18 +623,21 @@ export default function App() {
       } finally {
         autoImageRunningRef.current = false;
         if (epoch === autoImageEpochRef.current) {
-          if (failures > 0 || lastGeminiError) {
+          // A Gemini failure that fell back to a completed Free image is
+          // NOT a failed generation: the quota reason stays in the status
+          // banner + per-slide badge, but the «សាកម្តងទៀត» retry banner
+          // must clear once every slide has an image (2026-12-18 retest:
+          // banner persisted after all 3 fallback images completed).
+          if (failures > 0) {
             try {
               localStorage.setItem(
                 STORAGE_IMAGE_FAILED_KEY,
                 slides.map((s) => s.id).join(',')
               );
             } catch { /* ignore */ }
-            if (failures > 0 || lastGeminiError) {
-              setImageRetryNeeded(
-                'បង្កើតរូបខ្លះមិនបាន ឬម៉ាស៊ីនរូបរវល់ — ចុច «សាកម្តងទៀត» ដើម្បីបន្ត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)'
-              );
-            }
+            setImageRetryNeeded(
+              'បង្កើតរូបខ្លះមិនបាន ឬម៉ាស៊ីនរូបរវល់ — ចុច «សាកម្តងទៀត» ដើម្បីបន្ត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)'
+            );
           } else {
             try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
             setImageRetryNeeded(null);
@@ -674,11 +686,11 @@ export default function App() {
     if (isDefaultSeedSlides(slides)) return;
     const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
     const desiredStyle = hasGeminiKey ? 'humanlike' : 'cartoon3d';
+    void desiredStyle;
     const stale = slides.filter((sl, idx) =>
       sl.sceneId !== 'pitch-black' &&
       sl.customImageStyle !== 'user' &&
       (!sl.customImageUrl ||
-        sl.customImageStyle !== desiredStyle ||
         sl.customImagePromptKey !==
           slideImagePromptKey(sl, idx, settings.aspectRatio, productionBible, imageMode, slides.length))
     ).length;
@@ -689,6 +701,12 @@ export default function App() {
         prev ||
         `រូប ${stale} ឈុតត្រូវបង្កើតឡើងវិញ — ចុច «សាកម្តងទៀត» ដើម្បីបង្កើត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)`
       );
+    } else if (stale === 0) {
+      // Every slide has a current image: any leftover failure/stale
+      // banner is obsolete and must clear.
+      staleCheckRef.current = signature;
+      setImageRetryNeeded(null);
+      try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
     }
   }, [slides, settings.aspectRatio, productionBible, hasGeminiKey, autoImageArmed]);
 
@@ -1196,11 +1214,14 @@ export default function App() {
     autoImageEpochRef.current += 1;
     cancelPendingSceneImages();
     autoImageSessionRef.current.clear();
-    const bible = proj.bible
-      ? { ...proj.bible, locations: dedupeLocations(proj.bible.locations || [], proj.slides).locations }
+    const openedSlides = normalizeSlides(proj.slides);
+    if (openedSlides.length === 0) { window.alert('បើកគម្រោងនេះមិនបានទេ។'); return; }
+    const normalizedBible = proj.bible ? normalizeProductionBible(proj.bible) : null;
+    const bible = normalizedBible
+      ? { ...normalizedBible, locations: dedupeLocations(normalizedBible.locations || [], openedSlides).locations }
       : null;
-    setSlides(normalizeSlideSpeakers(proj.slides, bible?.characters || []));
-    setSettings({ ...DEFAULT_PROJECT_SETTINGS, ...(proj.settings || {}) });
+    setSlides(normalizeSlideSpeakers(openedSlides, bible?.characters || []));
+    setSettings(normalizeProjectSettings(proj.settings || {}, DEFAULT_PROJECT_SETTINGS));
     setProductionBible(bible);
     setCharacterPortraits({});
     portraitKeyRef.current = {};
@@ -1263,7 +1284,8 @@ export default function App() {
 
   /** Character CRUD from Production Studio writes the same bible; slide
    * references to deleted characters are repaired, never left dangling. */
-  const handleUpdateBible = (next: ProductionBible) => {
+  const handleUpdateBible = (rawNext: ProductionBible) => {
+    const next = normalizeProductionBible(rawNext) || rawNext;
     const validIds = new Set(next.characters.map((c) => c.id));
     const removedIds = (productionBible?.characters || [])
       .map((c) => c.id)
@@ -1564,12 +1586,15 @@ export default function App() {
     setAutoImageArmed(true);
     // A new imported story must never inherit the bundled hotel cast. Only reconcile
     // against a Production Bible explicitly returned for this story.
-    const rawBible = meta?.productionBible ?? null;
+    const normalizedNewSlides = normalizeSlides(newSlides);
+    const rawBible = meta?.productionBible
+      ? normalizeProductionBible(meta.productionBible)
+      : null;
     const targetBible = rawBible
-      ? { ...rawBible, locations: dedupeLocations(rawBible.locations || [], newSlides).locations }
+      ? { ...rawBible, locations: dedupeLocations(rawBible.locations || [], normalizedNewSlides).locations }
       : null;
     const reconciledSlides = normalizeSlideSpeakers(
-      reconcileSlidesWithCharacterReferences(newSlides, targetBible),
+      reconcileSlidesWithCharacterReferences(normalizedNewSlides, targetBible),
       targetBible?.characters || []
     );
     setStoryNarrationDuration(null);
@@ -1686,10 +1711,11 @@ export default function App() {
           ...(data.stageDirection ? { stageDirection: data.stageDirection } : {}),
           ...(data.production ? { production: data.production } : {}),
         };
-        setSlides((prev) => prev.map((s, i) => (i === index ? updatedSlide : s)));
+        const normalizedUpdated = normalizeSlides([updatedSlide])[0] || updatedSlide;
+        setSlides((prev) => prev.map((s, i) => (i === index ? normalizedUpdated : s)));
         setAssetVersion((v) => v + 1);
         setVisualQcError(null);
-        return updatedSlide;
+        return normalizedUpdated;
       } catch (err) {
         setVisualQcError(
           err instanceof Error

@@ -350,11 +350,15 @@ export function buildFreeScenePrompt(
   const subject = animal
     ? animal
     : `${FREE_SUBJECT[archetype] || FREE_SUBJECT.male_young}${shirt ? ` in ${shirt} shirt` : ''}`;
-  const secondary =
-    slide.secondaryArchetype && slide.secondaryArchetype !== 'none'
+  const hasGrandmother =
+    /ជីដូន|យាយ/.test(slide.text) && archetype !== 'female_old';
+  const hasSeller = /អ្នកលក់/.test(slide.text);
+  const secondary = hasGrandmother
+    ? ' with elderly grandmother sitting beside him'
+    : slide.secondaryArchetype && slide.secondaryArchetype !== 'none'
       ? ` with ${FREE_SUBJECT[slide.secondaryArchetype]}`
-      : /ជីដូន|យាយ/.test(slide.text) && archetype !== 'female_old'
-        ? ` with ${FREE_SUBJECT.female_old}`
+      : hasSeller
+        ? ' with market seller facing him'
         : '';
   let props = PROP_TERMS.filter(([re]) => re.test(slide.text)).map(([, en]) => en);
   if (props.some((x) => x.includes('BLUE umbrella'))) props = props.filter((x) => x !== 'an umbrella held overhead');
@@ -363,9 +367,10 @@ export function buildFreeScenePrompt(
       (x) => !/market stalls|wooden house interior|school building|lotus flowers|riverbank|green forest/.test(x)
     )
     .filter((x) => !(secondary && x.includes('grandmother beside')))
+    .filter((x) => !(hasSeller && x.includes('market seller facing')))
     .map((x) =>
       x
-        .replace('a woven basket of fresh vegetables held in his hands', 'carrying vegetable basket')
+        .replace('a woven basket of fresh vegetables held in his hands', 'vegetable basket in his hands')
         .replace('a market seller facing him at the stall', 'stalls and seller')
         .replace('heavy rain falling, wet street with reflections', 'heavy rain')
         .replace('a bright BLUE umbrella held overhead', 'holding blue umbrella')
@@ -373,10 +378,15 @@ export function buildFreeScenePrompt(
     )
     .slice(0, 3);
   const location =
-    FREE_LOCATION[slide.sceneId] ||
-    stripKhmer(slide.production?.location || '') ||
-    'Cambodia';
-  const action = FREE_ACTION[slide.characterAction || 'talk'] || '';
+    /ផ្ទះឈើ/.test(slide.text) && /ក្នុង|អង្គុយ/.test(slide.text)
+      ? 'inside a wooden house'
+      : FREE_LOCATION[slide.sceneId] ||
+        stripKhmer(slide.production?.location || '') ||
+        'Cambodia';
+  const action =
+    secondary && /សើច/.test(slide.text)
+      ? 'both laughing'
+      : FREE_ACTION[slide.characterAction || 'talk'] || '';
   const style = human ? 'photorealistic' : 'Pixar 3D cartoon animation';
   const light = /ព្រឹក/.test(slide.text) ? ', morning light' : /យប់|រាត្រី/.test(slide.text) ? ', night light' : '';
   // Short subject-early prompt (~<=210 chars): live Pollinations tests
@@ -385,10 +395,10 @@ export function buildFreeScenePrompt(
   // Location-first ordering also failed (subject lost). Sana is the only
   // anonymous model; flux/turbo params are silently mapped to sana.
   const prompt =
-    `wide shot, ${style}, ${subject}${secondary}` +
+    `wide shot, ${style}, ${secondary ? 'two people, ' : ''}${subject}${secondary}` +
     `${action ? ` ${action}` : ''}` +
     `${objectProps.length ? `, ${objectProps.join(', ')}` : ''}` +
-    ` in ${location}${light}, full body, no close-up`;
+    `${location.startsWith('inside ') ? ` ${location}` : ` in ${location}`}${light}, full body, no close-up`;
   return stripKhmer(prompt).slice(0, 230);
 }
 

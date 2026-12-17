@@ -39,6 +39,11 @@ import {
   ensureShotProductionSheet,
   runAutomaticQc,
 } from '../utils/productionQc';
+import {
+  legacyText,
+  normalizeProductionBible,
+  normalizeSlides,
+} from '../utils/auditFixes';
 
 const REF_PANEL_BG_POS: Record<number, string> = {
   0: 'bg-[position:0%_14%]',
@@ -130,7 +135,7 @@ const normalizeKey = (t?: string | null) =>
 
 /** Khmer-first location name; never surfaces a raw scene/location id. */
 function locationDisplayName(loc: Pick<LocationProfile, 'name' | 'sceneId'>): string {
-  const rawName = (loc.name || '').trim().replace(/^#\d+\s*/, '');
+  const rawName = legacyText(loc.name).trim().replace(/^#\d+\s*/, '');
   if (hasKhmer(rawName) && !isRawId(rawName)) return rawName;
   if (loc.sceneId && SCENE_KHMER_LABELS[loc.sceneId]) return SCENE_KHMER_LABELS[loc.sceneId];
   if (rawName && !isRawId(rawName) && rawName !== loc.sceneId) return rawName;
@@ -184,7 +189,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
   onClose,
   title,
   genre,
-  slides,
+  slides: rawSlides,
   productionBible,
   characterPortraits,
   voicedSlideIds,
@@ -214,6 +219,10 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
   const characterCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const characterFormRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
+  // Legacy saved slides may carry array/object fields (Gemini
+  // production.soundEffects) — normalize before ANY render path touches
+  // them, including the shots tab rendered before the tab effect runs.
+  const slides = useMemo(() => normalizeSlides(rawSlides), [rawSlides]);
 
   // On each open: honour initialTab (or jump to characters when highlighting one).
   useEffect(() => {
@@ -252,31 +261,15 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
 
   const effectiveBible = useMemo(() => {
     const raw = productionBible || deriveProductionBibleFromSlides(slides, title, genre);
-    // Defensive normalization: a partial/legacy bible (missing arrays or
-    // character fields from an older save) must never crash this modal —
-    // the cast-chip black screen of 2026-12-18.
-    return {
-      ...raw,
-      title: raw.title || title,
-      characters: (Array.isArray(raw.characters) ? raw.characters : [])
-        .filter(Boolean)
-        .map((c, i) => ({
-          ...c,
-          id: c.id || `character-${i + 1}`,
-          name: c.name || 'តួអង្គ',
-          archetype: c.archetype || c.appearance?.archetype || 'male_young',
-          age: c.age || '',
-          gender: c.gender || '',
-          faceDescription: c.faceDescription || '',
-          hairstyle: c.hairstyle || '',
-          clothing: c.clothing || '',
-          bodyProportions: c.bodyProportions || '',
-          skinTone: c.skinTone || '',
-          personality: c.personality || '',
-          referencePrompt: c.referencePrompt || '',
-        })),
-      locations: (Array.isArray(raw.locations) ? raw.locations : []).filter(Boolean),
-    };
+    // Defensive normalization: a partial/legacy bible (missing arrays,
+    // object-keyed characters, numeric/object text fields from an older
+    // save) must never crash this modal — the cast-chip ErrorBoundary
+    // dialog of 2026-12-18 (soundEffects array -> "t.split is not a
+    // function" in sanitizeVisibleText).
+    return (
+      normalizeProductionBible(raw, title, genre) ||
+      deriveProductionBibleFromSlides(slides, title, genre)
+    );
   }, [productionBible, slides, title, genre]);
 
   const qcReports = useMemo(
@@ -291,7 +284,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
   );
 
   const totalDuration = useMemo(
-    () => slides.reduce((sum, s) => sum + s.duration, 0),
+    () => slides.reduce((sum, s) => sum + (Number(s.duration) || 0), 0),
     [slides]
   );
 
@@ -352,9 +345,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
   };
 
   /** Replace raw ids / English UI terms in user-facing prose with Khmer names. */
-  const sanitizeVisibleText = (text?: string | null): string => {
-    if (!text) return '';
-    let out = text;
+  const sanitizeVisibleText = (text?: unknown): string => {
+    let out = legacyText(text);
+    if (!out) return '';
     const replacements: [string, string][] = [
       ...effectiveBible.characters.map((c) => [c.id, c.name] as [string, string]),
       ...effectiveBible.locations.flatMap(
@@ -867,7 +860,11 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {effectiveBible.characters.map((ch) => {
-                    const portrait = ch.portraitDataUrl || characterPortraits[ch.id];
+                    const portrait =
+                      (typeof ch.portraitDataUrl === 'string' && ch.portraitDataUrl) ||
+                      (typeof characterPortraits[ch.id] === 'string'
+                        ? characterPortraits[ch.id]
+                        : undefined);
                     const promptKey = `char-ref-${ch.id}`;
                     const hasRefCrop =
                       Boolean(ch.referenceImageUrl) && typeof ch.referenceCropIndex === 'number';
@@ -1413,7 +1410,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                     ...report.checks
                       .filter((c) => c.status === 'warn')
                       .map((c) => `${c.label}: ${c.detail}`),
-                    ...(visualQc?.mismatches || []),
+                    ...(Array.isArray(visualQc?.mismatches) ? visualQc.mismatches.map((m) => legacyText(m)) : []),
                   ];
                   const hasCustomMotion = Boolean(slide.stageDirection?.primary?.customMotion);
                   const hasCustomProp = Boolean(slide.stageDirection?.primary?.customProp);
@@ -1520,7 +1517,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                               >
                                 {visualQc.matchesScript ? 'ឆ្លងកាត់' : 'ពិនិត្យដោយភ្នែក'}
                               </span>
-                              <span className="text-zinc-300">{visualQc.visualScore}/100</span>
+                              <span className="text-zinc-300">{Number(visualQc.visualScore) || 0}/100</span>
                             </div>
                             <div className="flex items-center justify-between text-[10px] font-mono-tabular px-2 py-1 rounded bg-white/[0.04] border border-white/[0.08]">
                               <span
@@ -1536,7 +1533,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                     : 'អត្តសញ្ញាណ៖ មិនឆ្លងកាត់'
                                   : 'អត្តសញ្ញាណ៖ មិនទាន់ពិនិត្យ'}
                               </span>
-                              <span className="text-zinc-300">{visualQc.identityScore}/100</span>
+                              <span className="text-zinc-300">{Number(visualQc.identityScore) || 0}/100</span>
                             </div>
                           </div>
 
@@ -1567,7 +1564,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                               </div>
                             )}
 
-                            {visualQc.mismatches.length > 0 && (
+                            {Array.isArray(visualQc.mismatches) && visualQc.mismatches.length > 0 && (
                               <div className="space-y-1">
                                 <span className="text-amber-400 block text-[11px] font-medium">
                                   ចំណុចមិនត្រូវគ្នាដែលត្រូវកែ៖
