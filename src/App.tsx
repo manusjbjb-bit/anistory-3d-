@@ -1833,6 +1833,9 @@ export default function App() {
                 <div className="flex items-center gap-1.5 text-xs text-amber-300 font-medium shrink-0">
                   <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                   <span>តួអង្គមេទាំង {khmerNumber(mainCharacters.length)}៖</span>
+                  {productionBible?.characterCheckText && (
+                    <span className="text-emerald-300 font-normal hidden sm:inline">{productionBible.characterCheckText}</span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 overflow-x-auto py-0.5">
                   {mainCharacters.map((ch) => (

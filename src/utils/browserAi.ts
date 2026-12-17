@@ -1595,28 +1595,127 @@ ${script.slice(0, 12000)}`;
  * saved, otherwise the local no-key director. Gemini failure falls back to
  * the local analysis with `fallbackNotice` (honest Khmer), never a dead end.
  */
+
+/* ------------------------------------------------------------------ */
+/* Character check (user: «Character check», 2026-12-18). Runs after   */
+/* analysis, before image generation: named subjects in the script   */
+/* text are compared with the registered bible; anyone missing is    */
+/* auto-registered (protagonist first), and slide speaker/subject    */
+/* IDs that do not resolve in THIS story (stale prior-project IDs)   */
+/* are repaired. Never silently proceed with a missing protagonist.  */
+/* ------------------------------------------------------------------ */
+const CHECK_NAMES: Array<[string, string]> = [
+  ['ដារ៉ា','male_young'],['សុខា','male_young'],['វិសាល','child'],['មាលី','female_young'],
+  ['ចន្ទី','female_young'],['ស្រីមុំ','female_young'],['ភារម្យ','male_young'],['រតនា','female_young'],
+  ['សុភា','female_young'],['វណ្ណា','male_young'],['ចំរើន','male_young'],['កញ្ញា','female_young'],
+  ['បុប្ផា','female_young'],['សំណាង','male_young'],['ទន្សាយសុខ','child'],
+  ['ជីដូន','female_old'],['ម្តាយ','female_old'],['ម្ដាយ','female_old'],
+  ['ឪពុក','male_old'],['លោកតា','male_old'],['លោកគ្រូ','male_old'],['អ្នកគ្រូ','female_young'],
+  ['អណ្តើកចាស់','male_old'],['ព្រះមហាក្សត្រ','king'],['ព្រះរាជធីតា','queen'],['យក្ស','monster_giant'],
+  ['ខ្មោចស្រី','ghost_female'],
+];
+
+export function runCharacterCheck(
+  analysis: Record<string, unknown>,
+  script: string
+): Record<string, unknown> {
+  const characters = (Array.isArray(analysis.characters) ? analysis.characters : []).map(asRecord);
+  const slides = (Array.isArray(analysis.slides) ? analysis.slides : []).map(asRecord);
+  const found: Array<{ name: string; archetype: string; mentions: number; firstAt: number }> = [];
+  for (const [name, archetype] of CHECK_NAMES) {
+    const mentions = script.split(name).length - 1;
+    if (mentions > 0) found.push({ name, archetype, mentions, firstAt: script.indexOf(name) });
+  }
+  // Repeated line-initial subject not in the known list (generic hero).
+  const lines = script.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      let k = 0;
+      while (k < lines[i].length && k < lines[j].length && lines[i][k] === lines[j][k]) k++;
+      const cand = lines[i].slice(0, Math.min(k, 12)).trim();
+      if (cand.length >= 3 && /^[\u1780-\u17FF]+$/.test(cand) &&
+          !found.some((f) => f.name === cand || f.name.includes(cand) || cand.includes(f.name)) &&
+          lines.filter((l) => l.startsWith(cand)).length >= 2) {
+        found.push({ name: cand, archetype: 'male_young', mentions: script.split(cand).length - 1, firstAt: script.indexOf(cand) });
+      }
+    }
+  }
+  found.sort((a, b) => b.mentions - a.mentions || a.firstAt - b.firstAt);
+  const autoRegistered: string[] = [];
+  for (const f of found) {
+    if (!characters.some((c) => cleanStr(c.name) === f.name)) {
+      const actor: Actor = { id: `char_${hashText(f.name).toString(36)}`, name: f.name, archetype: f.archetype };
+      characters.push(profileForActor(actor, cleanStr(analysis.detectedGenre) || 'general'));
+      autoRegistered.push(f.name);
+    }
+  }
+  // Protagonist first: order bible by script prominence, keep extras after.
+  const rank = (c: Record<string, unknown>) => {
+    const idx = found.findIndex((f) => f.name === cleanStr(c.name));
+    return idx >= 0 ? idx : 999;
+  };
+  characters.sort((a, b) => rank(a) - rank(b));
+  // Repair unresolved slide IDs (stale prior-project IDs).
+  const validIds = new Set(characters.map((c) => cleanStr(c.id)));
+  const byName = new Map(characters.map((c) => [cleanStr(c.name), c]));
+  let repaired = 0;
+  const fixedSlides = slides.map((sl) => {
+    const out = { ...sl };
+    const primaryName = cleanStr(sl.characterName);
+    const primary = byName.get(primaryName) || characters[0];
+    if (cleanStr(sl.primaryCharacterId) && !validIds.has(cleanStr(sl.primaryCharacterId))) {
+      out.primaryCharacterId = primary ? cleanStr(primary.id) : '';
+      repaired++;
+    } else if (!cleanStr(sl.primaryCharacterId) && primary && primaryName && primaryName !== 'អ្នកនិទានរឿង') {
+      out.primaryCharacterId = cleanStr(primary.id);
+    }
+    for (const field of ['secondaryCharacterId', 'tertiaryCharacterId'] as const) {
+      if (cleanStr(sl[field]) && !validIds.has(cleanStr(sl[field]))) { out[field] = ''; repaired++; }
+    }
+    if (cleanStr(sl.speakerCharacterId) && !validIds.has(cleanStr(sl.speakerCharacterId))) {
+      out.speakerCharacterId = cleanStr(out.primaryCharacterId) || (primary ? cleanStr(primary.id) : '');
+      repaired++;
+    }
+    return out;
+  });
+  const checkText =
+    'ពិនិត្យតួអង្គ៖ ' +
+    (found.length
+      ? found.map((f) => `${f.name} ✓ (${f.mentions} ដង)`).join(' · ')
+      : characters.map((c) => `${cleanStr(c.name)} ✓`).join(' · ')) +
+    (autoRegistered.length ? ` — បានចុះឈ្មោះបន្ថែម៖ ${autoRegistered.join(', ')}` : '') +
+    (repaired ? ` — បានជួសជុល ID ចាស់ ${repaired} កន្លែង` : '');
+  return {
+    ...analysis,
+    characters,
+    slides: fixedSlides,
+    characterCheck: { found, autoRegistered, repairedIds: repaired },
+    characterCheckText: checkText,
+  };
+}
+
 export async function parseScriptAuto(
   input: ParseScriptInput
 ): Promise<Record<string, unknown>> {
   const local = await parseScriptFree(input);
   const apiKey = (input.apiKey ?? getStoredGeminiApiKey()).trim();
-  if (!apiKey) return local;
+  if (!apiKey) return runCharacterCheck(local, input.script.trim());
   try {
-    return await enrichWithGemini(
+    return runCharacterCheck(await enrichWithGemini(
       apiKey,
       input.script.trim(),
       input.genre || 'auto',
       local,
       input.onStatus
-    );
+    ), input.script.trim());
   } catch (err) {
     const reason =
       err instanceof BrowserAiError ? err.message : 'Gemini មិនអាចវិភាគបានទេ។';
-    return {
+    return runCharacterCheck({
       ...local,
       analyzer: 'local-fallback',
       fallbackNotice: `Gemini វិភាគ Script មិនបាន (${reason}) — ប្រើការវិភាគក្នុង Browser ជំនួស ហើយរូបនឹងសាក Gemini ម្តងទៀតតាមឈុត។`,
-    };
+    }, input.script.trim());
   }
 }
 

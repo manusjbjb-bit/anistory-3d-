@@ -438,6 +438,7 @@ export interface ProductionBible {
   characters: CharacterProfile[];
   locations: LocationProfile[];
   generatedAt: string;
+  characterCheckText?: string;
 }
 
 export type QcCheckStatus = 'pass' | 'warn';

@@ -827,6 +827,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         locations: locationProfiles,
         characterReferenceSheetUrl: usesLockedSheet ? HOTEL_REFERENCE_SHEET_URL : undefined,
         generatedAt: new Date().toISOString(),
+        characterCheckText: typeof data.characterCheckText === 'string' ? data.characterCheckText : undefined,
       };
 
       setStatusStep('idle');
