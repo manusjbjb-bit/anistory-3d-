@@ -1066,10 +1066,12 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                       className="flex items-center gap-2 rounded-md border border-white/[0.08] bg-[#0B0B10] p-1.5"
                     >
                       <div
-                        className={`w-9 h-9 rounded-md shrink-0 bg-no-repeat bg-[length:400%_auto] bg-[url('/assets/aistudio/file_00000000f9c48211942a63dc9b14bebb_32d93c27.png')] border border-white/10 ${
-                          REF_PANEL_BG_POS[ch.referenceCropIndex ?? 0] ?? 'bg-[position:0%_14%]'
-                        }`}
-                      />
+                        aria-hidden="true"
+                        className="w-9 h-9 rounded-md shrink-0 border border-white/10 flex items-center justify-center text-sm font-bold text-white"
+                        style={{ backgroundColor: ch.appearance?.primaryColor || '#B45309' }}
+                      >
+                        {ch.name.slice(0, 1)}
+                      </div>
                       <div className="min-w-0">
                         <div className="text-[11px] font-semibold text-zinc-100 truncate">
                           {ch.name}

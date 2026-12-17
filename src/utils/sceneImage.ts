@@ -192,24 +192,58 @@ async function compressToDataUrl(base64: string, mimeType: string, cropBottomRat
 export interface SceneImageOptions {
   seed?: number;
   onStatus?: (message: string) => void;
+  /** Internal/testing override for the free-tier spacing between starts. */
+  spacingMs?: number;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Thrown when queued/in-flight free-image work is abandoned because the
+ * user replaced the project (new Auto Generate). Callers must treat this
+ * as a silent cancellation, never as a generation failure. */
+export class ImageQueueCancelledError extends Error {
+  constructor() {
+    super('image queue cancelled: project replaced');
+    this.name = 'ImageQueueCancelled';
+  }
 }
 
-// Shorten the long director prompt for the free provider (URL length
-// limits): keep the style/scene/action direction, drop the Khmer quote.
-function freePrompt(prompt: string): string {
+export function isImageQueueCancelled(err: unknown): boolean {
+  return (
+    err instanceof ImageQueueCancelledError ||
+    (err instanceof Error && err.name === 'ImageQueueCancelled')
+  );
+}
+
+// Shorten the long director prompt for the free provider. Sana follows a
+// short subject/action/location prompt far better than the full 1100-char
+// director sheet (live check 2026-12-17: the long prompt produced an
+// unrelated close-up instead of the rabbit in the forest), so keep the
+// locked-character/action/location core and drop the repeated identity
+// clause and framing boilerplate.
+export function freeImagePrompt(prompt: string): string {
   const cleaned = prompt
     .replace(/Story moment for context only[^"]*"[^"]*"/, '')
     .replace(/\s+/g, ' ')
     .trim();
   const head =
     'Pixar DreamWorks 3D cartoon animation film still, stylized 3D rendered characters, ' +
-    'expressive eyes, subsurface scattering skin, cinematic lighting, ' +
-    'NOT photorealistic, NOT live-action, NOT a photo, no text, no watermark. ';
-  return (head + cleaned).slice(0, 1100);
+    'expressive eyes, cinematic lighting, NOT photorealistic, NOT live-action, no text, no watermark. ';
+  const markers = ['Locked characters', 'The main character is', 'Exact action', 'No people in frame'];
+  let start = -1;
+  for (const marker of markers) {
+    const idx = cleaned.indexOf(marker);
+    if (idx >= 0 && (start < 0 || idx < start)) start = idx;
+  }
+  let body = start >= 0 ? cleaned.slice(start) : cleaned;
+  body = body
+    .replace(/LOCKED CHARACTER IDENTITY[\s\S]*?(?=Authentic Cambodian)/, '')
+    .replace('Locked characters (same exact people in every scene, never redesign):', 'Characters:')
+    .replace('Exact action in this frame:', 'Action:')
+    // Drop long parenthetical profile sheets; the subject noun phrase
+    // before them already identifies the character for the free model.
+    .replace(/\([^)]{20,}\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (head + body).slice(0, 650);
 }
 
 // Free no-key PRIMARY provider: Pollinations image API (CORS-enabled,
@@ -218,10 +252,37 @@ function freePrompt(prompt: string): string {
 // out its retry-after instead of giving up). The scene prompt leaves the
 // browser to pollinations.ai. Result is converted to a data URL
 // (canvas/export safe) and the bottom watermark strip is cropped off.
+//
+// Queue correctness (fixed 2026-12-17 after live test): every job carries
+// the queue epoch it was enqueued in. cancelPendingSceneImages() bumps the
+// epoch, rejects all queued jobs and aborts the in-flight request, so
+// starting a new story can never leave the old project's queue counting
+// (e.g. "5/18") or burning the free quota ahead of the new story.
+const MAX_FREE_ATTEMPTS = 8;
+
+function sleepInterruptible(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new ImageQueueCancelledError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ImageQueueCancelledError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function generateViaPollinations(
   prompt: string,
   aspectRatio: string,
   seed: number,
+  signal: AbortSignal,
   onStatus?: (message: string) => void
 ): Promise<string> {
   const dims =
@@ -231,57 +292,170 @@ async function generateViaPollinations(
         ? { width: 768, height: 768 }
         : { width: 1024, height: 576 };
   const url =
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(freePrompt(prompt))}` +
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(freeImagePrompt(prompt))}` +
     `?width=${dims.width}&height=${dims.height}&seed=${seed}&model=sana&nologo=true&referrer=khmer3d-studio`;
   let lastError: Error | null = null;
-  for (let attempt = 0; attempt < 10; attempt++) {
+  for (let attempt = 1; attempt <= MAX_FREE_ATTEMPTS; attempt++) {
+    if (signal.aborted) throw new ImageQueueCancelledError();
     try {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 150_000);
+      const onOuterAbort = () => controller.abort();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
+      const timeout = setTimeout(() => controller.abort(), 150_000);
       let res: Response;
       try {
         res = await fetch(url, { signal: controller.signal });
       } finally {
-        window.clearTimeout(timeout);
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', onOuterAbort);
       }
       const type = res.headers.get('content-type') || '';
       if (res.ok && type.startsWith('image/')) {
         const blob = await res.blob();
+        if (!blob.size) throw new Error('free image provider returned an empty image');
         const base64 = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
           reader.onerror = () => reject(new Error('read failed'));
           reader.readAsDataURL(blob);
         });
+        if (!base64) throw new Error('free image provider returned an empty image');
+        // compressToDataUrl decodes the image; a broken payload throws
+        // here instead of being stored as if it succeeded.
         return await compressToDataUrl(base64, type.split(';')[0], 0.09);
       }
       const body = await res.text().catch(() => '');
+      const retryAfterHeader = Number(res.headers.get('retry-after'));
       const retryMatch = body.match(/Retry after (\d+)s/i) || body.match(/wait (\d+) seconds/i);
-      if (res.status === 402 || res.status === 429 || retryMatch) {
-        const waitSec = Math.min(60, Math.max(5, retryMatch ? parseInt(retryMatch[1], 10) + 2 : 20));
+      const retryAfterSec =
+        Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+          ? retryAfterHeader
+          : retryMatch
+            ? parseInt(retryMatch[1], 10)
+            : null;
+      if (res.status === 402 || res.status === 429 || res.status === 503 || retryAfterSec !== null) {
+        if (attempt >= MAX_FREE_ATTEMPTS) break;
+        const waitSec = Math.min(75, Math.max(3, (retryAfterSec ?? 20) + 2));
         onStatus?.(
-          `រូប 3D ឥតគិតថ្លៃ៖ រង់ចាំ ${waitSec} វិនាទី…`
+          `ម៉ាស៊ីនរូបឥតគិតថ្លៃរវល់ (${res.status}) — សាកម្តងទៀតក្នុង ${waitSec} វិនាទី (លើកទី ${attempt}/${MAX_FREE_ATTEMPTS})…`
         );
-        await sleep(waitSec * 1000);
+        await sleepInterruptible(waitSec * 1000, signal);
         continue;
       }
       throw new Error(`free image provider ${res.status}`);
     } catch (err) {
+      if (signal.aborted || isImageQueueCancelled(err)) {
+        throw new ImageQueueCancelledError();
+      }
       lastError = err instanceof Error ? err : new Error(String(err));
       if (/free image provider 4\d\d/.test(lastError.message)) throw lastError;
-      await sleep(5000);
+      if (attempt >= MAX_FREE_ATTEMPTS) break;
+      onStatus?.(
+        `ភ្ជាប់ម៉ាស៊ីនរូបឥតគិតថ្លៃមិនបាន — សាកម្តងទៀតក្នុង 8 វិនាទី (លើកទី ${attempt}/${MAX_FREE_ATTEMPTS})…`
+      );
+      await sleepInterruptible(8000, signal);
     }
   }
-  throw lastError ?? new Error('បង្កើតរូប 3D Animation មិនបាន សូមសាកម្តងទៀត។');
+  throw new Error(
+    `ម៉ាស៊ីនរូបឥតគិតថ្លៃរវល់ខ្លាំង (សាក ${MAX_FREE_ATTEMPTS} ដងហើយ${lastError ? `: ${lastError.message}` : ''}) — នឹងសាកម្តងទៀតដោយស្វ័យប្រវត្តិ`
+  );
 }
 
 // Sequential free-image queue: one request at a time, starts spaced at
 // least ~45s apart (anonymous free-tier limit), with a small in-memory
 // cache so identical prompts never regenerate.
 const FREE_IMAGE_SPACING_MS = 45_000;
-let freeImageQueue: Promise<unknown> = Promise.resolve();
 let lastFreeImageStartAt = 0;
 const freeImageCache = new Map<string, string>();
+
+interface FreeImageJob {
+  epoch: number;
+  cacheKey: string;
+  prompt: string;
+  aspectRatio: string;
+  seed: number;
+  spacingMs: number;
+  onStatus?: (message: string) => void;
+  resolve: (url: string) => void;
+  reject: (err: unknown) => void;
+}
+
+let queueEpoch = 0;
+const freeImageJobs: FreeImageJob[] = [];
+let freeImageProcessing = false;
+let currentJobAbort: AbortController | null = null;
+
+/** Abandon every queued and in-flight free-image job (project replaced).
+ * The next enqueued job belongs to the new epoch and gets the next slot
+ * (still respecting spacing from the last request start). */
+export function cancelPendingSceneImages(): void {
+  queueEpoch += 1;
+  const abandoned = freeImageJobs.splice(0, freeImageJobs.length);
+  for (const job of abandoned) job.reject(new ImageQueueCancelledError());
+  currentJobAbort?.abort();
+}
+
+async function processFreeImageQueue(): Promise<void> {
+  if (freeImageProcessing) return;
+  freeImageProcessing = true;
+  try {
+    while (freeImageJobs.length > 0) {
+      const job = freeImageJobs.shift()!;
+      if (job.epoch !== queueEpoch) {
+        job.reject(new ImageQueueCancelledError());
+        continue;
+      }
+      const cached = freeImageCache.get(job.cacheKey);
+      if (cached) {
+        job.resolve(cached);
+        continue;
+      }
+      const abort = new AbortController();
+      currentJobAbort = abort;
+      try {
+        const waitMs = lastFreeImageStartAt + job.spacingMs - Date.now();
+        if (lastFreeImageStartAt > 0 && waitMs > 0) {
+          let remaining = Math.ceil(waitMs / 1000);
+          while (remaining > 0) {
+            if (job.epoch !== queueEpoch || abort.signal.aborted) {
+              throw new ImageQueueCancelledError();
+            }
+            job.onStatus?.(`រូប 3D ឥតគិតថ្លៃ៖ រង់ចាំ ${remaining} វិនាទី…`);
+            await sleepInterruptible(Math.min(1000, remaining * 1000), abort.signal);
+            remaining -= 1;
+          }
+        }
+        if (job.epoch !== queueEpoch || abort.signal.aborted) {
+          throw new ImageQueueCancelledError();
+        }
+        lastFreeImageStartAt = Date.now();
+        const url = await generateViaPollinations(
+          job.prompt,
+          job.aspectRatio,
+          job.seed,
+          abort.signal,
+          job.onStatus
+        );
+        if (freeImageCache.size >= 40) {
+          const oldestKey = freeImageCache.keys().next().value;
+          if (oldestKey) freeImageCache.delete(oldestKey);
+        }
+        freeImageCache.set(job.cacheKey, url);
+        job.resolve(url);
+      } catch (err) {
+        job.reject(
+          abort.signal.aborted || job.epoch !== queueEpoch
+            ? new ImageQueueCancelledError()
+            : err
+        );
+      } finally {
+        if (currentJobAbort === abort) currentJobAbort = null;
+      }
+    }
+  } finally {
+    freeImageProcessing = false;
+  }
+}
 
 export async function generateSceneImage(
   prompt: string,
@@ -292,28 +466,19 @@ export async function generateSceneImage(
   const cacheKey = `${aspectRatio}|${seed}|${prompt}`;
   const cached = freeImageCache.get(cacheKey);
   if (cached) return cached;
-
-  const run = async (): Promise<string> => {
-    const waitMs = lastFreeImageStartAt + FREE_IMAGE_SPACING_MS - Date.now();
-    if (lastFreeImageStartAt > 0 && waitMs > 0) {
-      let remaining = Math.ceil(waitMs / 1000);
-      while (remaining > 0) {
-        options.onStatus?.(`រូប 3D ឥតគិតថ្លៃ៖ រង់ចាំ ${remaining} វិនាទី…`);
-        await sleep(Math.min(1000, remaining * 1000));
-        remaining -= 1;
-      }
-    }
-    lastFreeImageStartAt = Date.now();
-    const url = await generateViaPollinations(prompt, aspectRatio, seed, options.onStatus);
-    if (freeImageCache.size >= 40) {
-      const oldestKey = freeImageCache.keys().next().value;
-      if (oldestKey) freeImageCache.delete(oldestKey);
-    }
-    freeImageCache.set(cacheKey, url);
-    return url;
-  };
-
-  const result = freeImageQueue.then(run, run);
-  freeImageQueue = result.catch(() => undefined);
-  return result;
+  const epoch = queueEpoch;
+  return new Promise<string>((resolve, reject) => {
+    freeImageJobs.push({
+      epoch,
+      cacheKey,
+      prompt,
+      aspectRatio,
+      seed,
+      spacingMs: options.spacingMs ?? FREE_IMAGE_SPACING_MS,
+      onStatus: options.onStatus,
+      resolve,
+      reject,
+    });
+    void processFreeImageQueue();
+  });
 }

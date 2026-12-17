@@ -12,8 +12,11 @@ import type {
   VoiceName,
 } from '../types/studio';
 
-export const HOTEL_REFERENCE_SHEET_URL =
-  '/assets/aistudio/file_00000000f9c48211942a63dc9b14bebb_32d93c27.png';
+// The original AI-Studio reference sheet file is not part of the deployed
+// bundle (its /assets/aistudio/... path 404s on GitHub Pages and rendered
+// as a broken image). Empty = no reference sheet image; character identity
+// is locked by the written profiles instead.
+export const HOTEL_REFERENCE_SHEET_URL = '';
 
 export const LOCKED_HOTEL_CHARACTERS: CharacterProfile[] = [
   {
@@ -321,7 +324,7 @@ export const SCENE_ASSETS: SceneAsset[] = [
   {
     id: 'khmer-village',
     labelKm: 'ភូមិខ្មែរ ផ្ទះឈើ វាលស្រែ និងស្រះឈូក',
-    src: '/src/assets/images/scene_khmer_village_1797264899548.jpg',
+    src: '',
     category: 'folktale',
   },
   {
@@ -397,67 +400,67 @@ export const SCENE_ASSETS: SceneAsset[] = [
   {
     id: 'home-living',
     labelKm: 'ក្នុងផ្ទះ និងគ្រួសារ',
-    src: '/src/assets/images/scene_home_living_1797264895246.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'office-work',
     labelKm: 'ការិយាល័យ និងការងារ',
-    src: '/src/assets/images/scene_office_work_1797264914514.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'city-street',
     labelKm: 'ផ្លូវថ្នល់ទីក្រុង',
-    src: '/src/assets/images/scene_city_street_1797264896894.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'park-garden',
     labelKm: 'សួនច្បារផ្កា និងដើមឈើ (រ៉ូមែនទិក)',
-    src: '/src/assets/images/scene_park_garden_1797264898194.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'hospital-room',
     labelKm: 'មន្ទីរពេទ្យ / ថែទាំសុខភាព',
-    src: '/src/assets/images/scene_hospital_room_1797264935525.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'sunrise-countryside',
     labelKm: 'វាលស្រែ និងដើមត្នោតថ្ងៃរះ',
-    src: '/src/assets/images/scene_sunrise_countryside_1797261952273.jpg',
+    src: '',
     category: 'folktale',
   },
   {
     id: 'modern-city',
     labelKm: 'ទីក្រុងទំនើបពេលល្ងាច',
-    src: '/src/assets/images/scene_modern_city_night_1797261952792.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'cozy-cafe',
     labelKm: 'ហាងកាហ្វេកក់ក្តៅ',
-    src: '/src/assets/images/scene_cozy_cafe_talk_1797261952609.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'minimal-studio',
     labelKm: 'ស្ទូឌីយោបទបង្ហាញ / អប់រំ',
-    src: '/src/assets/images/scene_minimal_studio_bg_1797261951497.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'ocean-sunset',
     labelKm: 'មាត់សមុទ្រថ្ងៃលិច (រ៉ូមែនទិក)',
-    src: '/src/assets/images/scene_ocean_sunset_1797261953498.jpg',
+    src: '',
     category: 'general',
   },
   {
     id: 'classroom-library',
     labelKm: 'ថ្នាក់រៀន និងបណ្ណាល័យ',
-    src: '/src/assets/images/scene_classroom_library_1797261951883.jpg',
+    src: '',
     category: 'general',
   },
   {
@@ -484,37 +487,37 @@ export const SCENE_ASSETS: SceneAsset[] = [
   {
     id: 'old-hotel',
     labelKm: 'សណ្ឋាគារចាស់ / ផ្ទះខ្មោច',
-    src: '/src/assets/images/scene_old_hotel_1797251967993.jpg',
+    src: '',
     category: 'horror',
   },
   {
     id: 'lobby-midnight',
     labelKm: 'បញ្ជរទទួលភ្ញៀវពេលយប់',
-    src: '/src/assets/images/scene_lobby_midnight_1797251968840.jpg',
+    src: '',
     category: 'horror',
   },
   {
     id: 'door-room-7',
     labelKm: 'ទ្វារបន្ទប់លេខ ៧',
-    src: '/src/assets/images/scene_door_room_seven_1797251973492.jpg',
+    src: '',
     category: 'horror',
   },
   {
     id: 'empty-room',
     labelKm: 'បន្ទប់ចាស់ និងកញ្ចក់ធំ',
-    src: '/src/assets/images/scene_empty_room_bed_1797251969153.jpg',
+    src: '',
     category: 'horror',
   },
   {
     id: 'mirror-ghost',
     labelKm: 'ស្រមោលស្ត្រីក្នុងកញ្ចក់',
-    src: '/src/assets/images/scene_mirror_ghost_1797251970263.jpg',
+    src: '',
     category: 'horror',
   },
   {
     id: 'mirror-morning',
     labelKm: 'ព្រឹកឡើង និងស្នាមម្រាមដៃ',
-    src: '/src/assets/images/scene_mirror_morning_1797251974004.jpg',
+    src: '',
     category: 'horror',
   },
   {

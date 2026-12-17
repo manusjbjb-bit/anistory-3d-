@@ -33,7 +33,6 @@ import {
   DEFAULT_PROJECT_SETTINGS,
   INITIAL_STORY_SLIDES,
   LOCKED_HOTEL_CHAR_MAP,
-  LOCKED_HOTEL_CHARACTERS,
   reconcileSlidesWithCharacterReferences,
   SCENE_ASSETS,
   VOICE_OPTIONS,
@@ -65,7 +64,9 @@ import {
 } from './utils/browserAi';
 import {
   buildSlideImagePrompt,
+  cancelPendingSceneImages,
   generateSceneImage,
+  isImageQueueCancelled,
   slideImagePromptKey,
 } from './utils/sceneImage';
 
@@ -73,12 +74,30 @@ const STORAGE_SLIDES_KEY = 'room7_video_slides_v2';
 const STORAGE_SETTINGS_KEY = 'room7_video_settings_v1';
 const STORAGE_BIBLE_KEY = 'room7_production_bible_v2';
 
-const REF_PANEL_BG_POS: Record<number, string> = {
-  0: 'bg-[position:0%_14%]',
-  1: 'bg-[position:33.33%_14%]',
-  2: 'bg-[position:66.66%_14%]',
-  3: 'bg-[position:100%_14%]',
-};
+/** True only for the untouched bundled demo project (same slide ids/texts
+ * as the seed and no generated/uploaded image yet). A fresh visitor must
+ * not burn ~13 minutes of free image quota on 18 demo slides before doing
+ * anything; the user's own saved/edited project is NOT a seed and still
+ * fills in missing images on reopen. */
+function isDefaultSeedSlides(list: SlideItem[]): boolean {
+  return (
+    list.length === INITIAL_STORY_SLIDES.length &&
+    list.every(
+      (sl, i) =>
+        sl.id === INITIAL_STORY_SLIDES[i].id &&
+        sl.text === INITIAL_STORY_SLIDES[i].text &&
+        !sl.customImageUrl
+    )
+  );
+}
+
+const KHMER_DIGITS = ['០', '១', '២', '៣', '៤', '៥', '៦', '៧', '៨', '៩'];
+function khmerNumber(n: number): string {
+  return String(n)
+    .split('')
+    .map((d) => KHMER_DIGITS[Number(d)] ?? d)
+    .join('');
+}
 
 function resolveSlideSpokenArchetype(
   slide: SlideItem,
@@ -183,8 +202,17 @@ export default function App() {
   const [isDailyQuotaError, setIsDailyQuotaError] = useState(false);
   const [useDeviceVoice, setUseDeviceVoice] = useState(false);
   const [autoImageStatus, setAutoImageStatus] = useState<string | null>(null);
+  // Free-image auto-generation is armed by a user action (Auto Generate /
+  // regenerate) or by reopening the user's own saved project — never by
+  // merely loading the bundled demo seed.
+  const [autoImageArmed, setAutoImageArmed] = useState<boolean>(
+    () => !isDefaultSeedSlides(slides)
+  );
+  const [autoImageRetryTick, setAutoImageRetryTick] = useState(0);
   const autoImageRunningRef = useRef(false);
   const autoImageSessionRef = useRef<Set<string>>(new Set());
+  const autoImageEpochRef = useRef(0);
+  const autoImageRetryTimerRef = useRef<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -282,6 +310,21 @@ export default function App() {
 
   const activeSlide = slides[activeSlideIndex] || slides[0];
 
+  // Main-character bar follows the CURRENT project's bible (new parse
+  // replaces the old cast); manual-split projects without a bible fall
+  // back to the distinct character names on the slides themselves.
+  const mainCharacters = useMemo(() => {
+    if (productionBible?.characters?.length) return productionBible.characters;
+    const seen = new Map<string, { id: string; name: string; appearance?: { primaryColor?: string } }>();
+    for (const sl of slides) {
+      const name = sl.characterName?.trim();
+      if (name && name !== 'អ្នកនិទានរឿង' && !seen.has(name)) {
+        seen.set(name, { id: sl.characterId || name, name });
+      }
+    }
+    return [...seen.values()];
+  }, [productionBible, slides]);
+
   // Sync audio volumes
   useEffect(() => {
     audioEngineRef.current?.setVolumes({
@@ -333,11 +376,22 @@ export default function App() {
   // Automatic per-scene 3D animation images: every slide without a current
   // AI image gets one generated FREE (no API key) from its exact script
   // moment, sequentially at ~45s per image, so slides never stay on a
-  // photorealistic photo. User uploads are never replaced. Failures are
-  // only remembered for this session and retry on next load.
+  // photorealistic photo. User uploads are never replaced.
+  //
+  // Fixed 2026-12-17 after the live test found the old loop kept counting
+  // "/18" for the demo project after a new 3-slide story replaced it and
+  // no image ever appeared:
+  //  - generation only runs when armed (user action or the user's own
+  //    saved project), never for the untouched demo seed on page load;
+  //  - each run captures an epoch; replacing the project bumps the epoch
+  //    and cancels the queue, so stale work stops immediately and the
+  //    counter only ever reflects the current project's queue (e.g. 1/3);
+  //  - failures surface an honest status and retry automatically.
   useEffect(() => {
+    if (!autoImageArmed) return;
     if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
     if (autoImageRunningRef.current) return;
+    const epoch = autoImageEpochRef.current;
     const pending = slides
       .map((sl, idx) => ({
         sl,
@@ -356,45 +410,82 @@ export default function App() {
     if (pending.length === 0) return;
     autoImageRunningRef.current = true;
     void (async () => {
-      for (let i = 0; i < pending.length; i++) {
-        const { sl, idx, key } = pending[i];
-        autoImageSessionRef.current.add(`${sl.id}:${key}`);
-        setAutoImageStatus(
-          `កំពុងបង្កើតរូប 3D ឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
-        );
-        try {
-          const prompt = buildSlideImagePrompt(sl, idx, settings.aspectRatio, productionBible);
-          let seed = idx * 7919 + 13;
-          for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
-          const url = await generateSceneImage(prompt, settings.aspectRatio, {
-            seed,
-            onStatus: (msg) =>
-              setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`),
-          });
-          setSlides((prev) =>
-            prev.map((cur) =>
-              cur.id === sl.id && cur.customImageStyle !== 'user'
-                ? {
-                    ...cur,
-                    customImageUrl: url,
-                    customImageStyle: 'cartoon3d' as const,
-                    customImagePromptKey: key,
-                  }
-                : cur
-            )
-          );
-        } catch {
-          // Free provider failed: keep procedural 3D fallback (never a
-          // photo) and retry on next load.
+      let failures = 0;
+      try {
+        for (let i = 0; i < pending.length; i++) {
+          if (epoch !== autoImageEpochRef.current) return; // project replaced
+          const { sl, idx, key } = pending[i];
+          autoImageSessionRef.current.add(`${sl.id}:${key}`);
           setAutoImageStatus(
-            `បង្កើតរូបឈុត ${idx + 1} មិនបាន — នឹងសាកម្តងទៀតពេលបើកក្រោយ`
+            `កំពុងបង្កើតរូប 3D ឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
           );
+          try {
+            const prompt = buildSlideImagePrompt(sl, idx, settings.aspectRatio, productionBible);
+            let seed = idx * 7919 + 13;
+            for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
+            const url = await generateSceneImage(prompt, settings.aspectRatio, {
+              seed,
+              onStatus: (msg) => {
+                if (epoch === autoImageEpochRef.current) {
+                  setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`);
+                }
+              },
+            });
+            if (epoch !== autoImageEpochRef.current) return;
+            if (!url.startsWith('data:image/')) {
+              throw new Error('free image provider returned a non-image result');
+            }
+            setSlides((prev) =>
+              prev.map((cur) =>
+                cur.id === sl.id && cur.customImageStyle !== 'user'
+                  ? {
+                      ...cur,
+                      customImageUrl: url,
+                      customImageStyle: 'cartoon3d' as const,
+                      customImagePromptKey: key,
+                    }
+                  : cur
+              )
+            );
+          } catch (err) {
+            if (isImageQueueCancelled(err) || epoch !== autoImageEpochRef.current) return;
+            failures += 1;
+            // Allow this slide to retry in the automatic retry pass.
+            autoImageSessionRef.current.delete(`${sl.id}:${key}`);
+            setAutoImageStatus(
+              `បង្កើតរូបឈុត ${idx + 1} មិនបាន (${err instanceof Error ? err.message : 'provider error'}) — នឹងសាកម្តងទៀតដោយស្វ័យប្រវត្តិ`
+            );
+          }
+        }
+      } finally {
+        autoImageRunningRef.current = false;
+        if (epoch === autoImageEpochRef.current) {
+          if (failures > 0) {
+            if (autoImageRetryTimerRef.current) {
+              window.clearTimeout(autoImageRetryTimerRef.current);
+            }
+            autoImageRetryTimerRef.current = window.setTimeout(() => {
+              autoImageRetryTimerRef.current = null;
+              setAutoImageRetryTick((t) => t + 1);
+            }, 90_000);
+          } else {
+            setAutoImageStatus(null);
+            // Rescan shortly: slides added/regenerated while this loop ran
+            // were blocked by the running guard and still need images.
+            window.setTimeout(() => setAutoImageRetryTick((t) => t + 1), 500);
+          }
         }
       }
-      setAutoImageStatus(null);
-      autoImageRunningRef.current = false;
     })();
-  }, [slides, settings.visualMode, settings.aspectRatio, productionBible, showScriptModal]);
+  }, [
+    slides,
+    settings.visualMode,
+    settings.aspectRatio,
+    productionBible,
+    showScriptModal,
+    autoImageArmed,
+    autoImageRetryTick,
+  ]);
 
   useEffect(() => {
     if (document.fonts && document.fonts.ready) {
@@ -1116,6 +1207,18 @@ export default function App() {
     voiceQueueCancelRef.current = true;
     audioEngineRef.current?.clearStoryNarration();
     character3DRef.current?.clearRigCache();
+    // New story replaces the project: abandon every queued/in-flight free
+    // image for the old project so the new story's first slide gets the
+    // next slot and the counter reflects only the new queue.
+    autoImageEpochRef.current += 1;
+    cancelPendingSceneImages();
+    autoImageSessionRef.current.clear();
+    if (autoImageRetryTimerRef.current) {
+      window.clearTimeout(autoImageRetryTimerRef.current);
+      autoImageRetryTimerRef.current = null;
+    }
+    setAutoImageStatus(null);
+    setAutoImageArmed(true);
     // A new imported story must never inherit the bundled hotel cast. Only reconcile
     // against a Production Bible explicitly returned for this story.
     const targetBible = meta?.productionBible ?? null;
@@ -1193,6 +1296,9 @@ export default function App() {
       const target = slides[index];
       if (!target || regeneratingSlideId) return null;
       setRegeneratingSlideId(target.id);
+      // Regenerating a shot is a user action: arm free-image generation so
+      // the re-directed slide gets its new image even on the demo seed.
+      setAutoImageArmed(true);
       try {
         const activeBible =
           productionBible ||
@@ -1620,34 +1726,41 @@ export default function App() {
               </div>
             </div>
 
-            {/* Locked Cast 4-Character Quick Reference Bar */}
-            <div className="w-full max-w-4xl flex items-center justify-between gap-2 mb-2 px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.08]">
-              <div className="flex items-center gap-1.5 text-xs text-amber-300 font-medium shrink-0">
-                <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                <span>តួអង្គមេទាំង ៤៖</span>
+            {/* Main-character quick reference bar (current project cast) */}
+            {mainCharacters.length > 0 && (
+              <div className="w-full max-w-4xl flex items-center justify-between gap-2 mb-2 px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.08]">
+                <div className="flex items-center gap-1.5 text-xs text-amber-300 font-medium shrink-0">
+                  <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                  <span>តួអង្គមេទាំង {khmerNumber(mainCharacters.length)}៖</span>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto py-0.5">
+                  {mainCharacters.map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        stopPlayback();
+                        setShowProductionModal(true);
+                      }}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded bg-black/50 hover:bg-black/80 border border-white/[0.1] text-xs text-zinc-200 transition-colors cursor-pointer shrink-0"
+                      title={`ចុចដើម្បីមើលប្រវត្តិរូប ${ch.name}`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                        style={{
+                          backgroundColor:
+                            ('appearance' in ch && ch.appearance?.primaryColor) || '#B45309',
+                        }}
+                      >
+                        {ch.name.slice(0, 1)}
+                      </span>
+                      <span className="truncate">{ch.name}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex items-center gap-2 overflow-x-auto py-0.5">
-                {LOCKED_HOTEL_CHARACTERS.map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => {
-                      stopPlayback();
-                      setShowProductionModal(true);
-                    }}
-                    className="flex items-center gap-1.5 px-2 py-1 rounded bg-black/50 hover:bg-black/80 border border-white/[0.1] text-xs text-zinc-200 transition-colors cursor-pointer shrink-0"
-                    title={`ចុចដើម្បីមើលប្រវត្តិរូប និងរូបយោង ${ch.name}`}
-                  >
-                    <div
-                      className={`w-5 h-5 rounded-full bg-no-repeat bg-[length:400%_auto] bg-[url('/assets/aistudio/file_00000000f9c48211942a63dc9b14bebb_32d93c27.png')] ${
-                        REF_PANEL_BG_POS[ch.referenceCropIndex ?? 0] || ''
-                      }`}
-                    />
-                    <span className="truncate">{ch.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
 
             {/* Interactive Canvas Stage */}
             <div

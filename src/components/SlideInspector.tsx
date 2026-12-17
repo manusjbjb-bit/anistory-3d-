@@ -417,10 +417,12 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         }`}
                       >
                         <div
-                          className={`w-9 h-9 rounded-md shrink-0 bg-no-repeat bg-[length:400%_auto] bg-[url('/assets/aistudio/file_00000000f9c48211942a63dc9b14bebb_32d93c27.png')] border border-white/10 ${
-                            REF_PANEL_BG_POS[charProfile.referenceCropIndex ?? 0] ?? 'bg-[position:0%_14%]'
-                          }`}
-                        />
+                          aria-hidden="true"
+                          className="w-9 h-9 rounded-md shrink-0 border border-white/10 flex items-center justify-center text-sm font-bold text-white"
+                          style={{ backgroundColor: charProfile.appearance?.primaryColor || '#B45309' }}
+                        >
+                          {charProfile.name.slice(0, 1)}
+                        </div>
                         <div className="min-w-0">
                           <div className="text-[11px] font-semibold truncate">
                             {charProfile.name}
@@ -933,6 +935,9 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                             src={scene.src}
                             alt={scene.labelKm}
                             referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
                             className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
                           />
                         ) : (

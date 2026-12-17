@@ -269,8 +269,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
           {/* TAB 1: CHARACTER PROFILES & 3D REFERENCE SHEETS */}
           {activeTab === 'characters' && (
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {(effectiveBible.characterReferenceSheetUrl ||
-                effectiveBible.characters.some((c) => Boolean(c.lockedIdentity || c.referenceImageUrl))) && (
+              {Boolean(
+                effectiveBible.characterReferenceSheetUrl || HOTEL_REFERENCE_SHEET_URL
+              ) && (
                 <div className="rounded-xl bg-[#13131A] border border-amber-500/25 overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-amber-500/[0.06]">
                     <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
@@ -312,6 +313,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                     <img
                       src={effectiveBible.characterReferenceSheetUrl || HOTEL_REFERENCE_SHEET_URL}
                       alt="Official 4-Character 3D Reference Sheet"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                       className="w-full max-h-64 object-contain mx-auto"
                     />
                   </div>
@@ -348,10 +352,14 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           {hasRefCrop && (
                             <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-lg overflow-hidden border border-amber-400/40 bg-[#0B0B10] relative">
                               <div
-                                className={`w-full h-full bg-no-repeat bg-[length:400%_auto] bg-[url('/assets/aistudio/file_00000000f9c48211942a63dc9b14bebb_32d93c27.png')] ${
-                                  REF_PANEL_BG_POS[ch.referenceCropIndex ?? 0] ?? 'bg-[position:0%_14%]'
-                                }`}
-                              />
+                                aria-hidden="true"
+                                className="w-full h-full flex items-center justify-center text-3xl font-bold text-white"
+                                style={{
+                                  backgroundColor: ch.appearance?.primaryColor || '#B45309',
+                                }}
+                              >
+                                {ch.name.slice(0, 1)}
+                              </div>
                               <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9px] font-medium text-amber-200">
                                 Reference
                               </span>
@@ -368,6 +376,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 src={portrait}
                                 alt={`3D Reference ${ch.name}`}
                                 referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                }}
                                 className="w-full h-full object-cover"
                               />
                             ) : (

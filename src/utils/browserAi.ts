@@ -103,7 +103,7 @@ function sanitizeTextForSsml(raw: string): { cleanText: string; isKhmer: boolean
 /* Deterministic Khmer Script Director (no key, runs in the browser)  */
 /* ------------------------------------------------------------------ */
 
-type Actor = { id: string; name: string; archetype: string; subjectEn?: string };
+type Actor = { id: string; name: string; archetype: string; subjectEn?: string; aliases?: string[]; pos?: number };
 
 const ARCHETYPE_PROFILE: Record<
   string,
@@ -326,8 +326,11 @@ function profileForActor(actor: Actor, genre: string): Record<string, unknown> {
   const clothing = actor.subjectEn
     ? 'natural fur / feathers, no clothing'
     : base.clothing.replace('plain', `plain ${color}`).replace('modest everyday', `modest ${color}`);
+  const isOldAnimal = Boolean(actor.subjectEn && actor.subjectEn.startsWith('old '));
   const face = actor.subjectEn
-    ? `cute expressive 3D cartoon ${actor.subjectEn} face with big shiny eyes`
+    ? isOldAnimal
+      ? `kind elderly 3D cartoon ${actor.subjectEn} face with wise gentle eyes and wrinkles`
+      : `cute expressive 3D cartoon ${actor.subjectEn} face with big shiny eyes`
     : base.faceDescription;
   const hair = actor.subjectEn ? 'soft detailed fur' : base.hairstyle;
   return {
@@ -340,7 +343,9 @@ function profileForActor(actor: Actor, genre: string): Record<string, unknown> {
     hairstyle: hair,
     clothing,
     bodyProportions: actor.subjectEn
-      ? `small cute stylized 3D animated ${actor.subjectEn} proportions`
+      ? isOldAnimal
+        ? `sturdy elderly stylized 3D animated ${actor.subjectEn} proportions`
+        : `small cute stylized 3D animated ${actor.subjectEn} proportions`
       : base.bodyProportions,
     skinTone: 'warm natural Southeast Asian skin tone',
     personality: 'expressive, grounded, emotionally clear',
@@ -436,7 +441,21 @@ function buildLocalScriptAnalysis(
     else if (isHorror && /ខ្មោច|វិញ្ញាណ/.test(line)) pushUnique(locked('CHAR_04_FEMALE_GHOST', 'ខ្មោចស្រី', 'ghost_female'));
 
     for (const actor of namedActors.values()) {
-      if (line.includes(actor.name)) pushUnique(actor);
+      const pos = line.indexOf(actor.name);
+      if (pos >= 0) pushUnique({ ...actor, pos });
+    }
+
+    // Animal protagonist named in-line, e.g. «កូនទន្សាយសុខ…» then later
+    // just «សុខ…»: one locked character, matched by full name or alias.
+    if (/ទន្សាយ\s*សុខ/.test(line) || (/សុខ/.test(line) && /ទន្សាយ/.test(fullText))) {
+      pushUnique({
+        id: `char_${hashText('ទន្សាយសុខ').toString(36)}`,
+        name: 'ទន្សាយសុខ',
+        archetype: 'child',
+        subjectEn: 'baby rabbit',
+        aliases: ['សុខ'],
+        pos: Math.max(0, line.search(/ទន្សាយ\s*សុខ|សុខ/)),
+      });
     }
 
     const rolePatterns: Array<[RegExp, string, string, string?]> = [
@@ -445,7 +464,8 @@ function buildLocalScriptAnalysis(
       [/យក្ស/, 'យក្ស', 'monster_giant'],
       [/លោកគ្រូ/, 'លោកគ្រូ', 'male_old'],
       [/អ្នកគ្រូ/, 'អ្នកគ្រូ', 'female_young'],
-      [/យាយ|ជីដូន/, 'យាយ', 'female_old'],
+      [/ជីដូន/, 'ជីដូន', 'female_old'],
+      [/យាយ/, 'យាយ', 'female_old'],
       [/ម្តាយ|ម្ដាយ|ម៉ែ/, 'ម្តាយ', 'female_old'],
       [/ឪពុក|ប៉ា/, 'ឪពុក', 'male_old'],
       [/លោកតា|តាចាស់/, 'លោកតា', 'male_old'],
@@ -456,6 +476,8 @@ function buildLocalScriptAnalysis(
       [/បងប្រុស|កំលោះ|យុវជន/, 'កំលោះ', 'male_young'],
       [/មីង/, 'មីង', 'female_young'],
       [/ពូ/, 'ពូ', 'male_old'],
+      [/អណ្តើកចាស់/, 'អណ្តើកចាស់', 'male_old', 'old turtle'],
+      [/អណ្តើក/, 'អណ្តើក', 'male_old', 'old turtle'],
       [/ទន្សាយ/, 'ទន្សាយ', 'child', 'baby rabbit'],
       [/ឆ្មា/, 'ឆ្មា', 'child', 'cat'],
       [/ឆ្កែ/, 'ឆ្កែ', 'child', 'dog'],
@@ -465,11 +487,23 @@ function buildLocalScriptAnalysis(
     ];
     for (const [re, name, archetype, subjectEn] of rolePatterns) {
       if (name === 'លោកតា' && found.some((f) => f.name === 'ម្ចាស់សណ្ឋាគារ')) continue;
-      if (re.test(line) && !found.some((f) => f.name === name)) {
-        pushUnique({ id: `char_${hashText(name).toString(36)}`, name, archetype, subjectEn });
+      // One grandmother / one animal of a species per story, even when the
+      // script uses two words for them (យាយ/ជីដូន, អណ្តើកចាស់/អណ្តើក).
+      if (
+        (name === 'យាយ' || name === 'ជីដូន') &&
+        found.some((f) => f.name === 'យាយ' || f.name === 'ជីដូន')
+      ) {
+        continue;
       }
-      if (found.length >= 3) break;
+      if (subjectEn && found.some((f) => f.subjectEn === subjectEn)) continue;
+      const pos = line.search(re);
+      if (pos >= 0 && !found.some((f) => f.name === name)) {
+        pushUnique({ id: `char_${hashText(name).toString(36)}`, name, archetype, subjectEn, pos });
+      }
     }
+    // Primary character = whoever appears first in the line, not whoever
+    // the pattern list happens to check first.
+    found.sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0));
     return found.slice(0, 3);
   };
 
@@ -599,7 +633,21 @@ function buildLocalScriptAnalysis(
     const actorClause = actors
       .map((a) => {
         const p = charRegistry.get(a.id) || profileForActor(a, detectedGenre);
-        return `${a.subjectEn ? `a cute 3D cartoon ${a.subjectEn}` : 'a Cambodian 3D cartoon character'} (${String(p.age)}, ${String(p.faceDescription)}, ${String(p.hairstyle)}, wearing ${String(p.clothing)})`;
+        const subject =
+          a.subjectEn
+            ? `a cute 3D cartoon ${a.subjectEn}`
+            : a.archetype === 'female_old'
+              ? 'an elderly Cambodian grandmother 3D cartoon character with grey hair in a bun'
+              : a.archetype === 'male_old'
+                ? 'an elderly Cambodian man 3D cartoon character with grey hair'
+                : a.archetype === 'child'
+                  ? 'a Cambodian child 3D cartoon character'
+                  : a.archetype === 'female_young'
+                    ? 'a young Cambodian woman 3D cartoon character with long black hair'
+                    : a.archetype === 'ghost_female'
+                      ? 'a pale ghostly Cambodian woman 3D cartoon character with very long black hair'
+                      : 'a Cambodian 3D cartoon character';
+        return `${subject} (${String(p.age)}, ${String(p.faceDescription)}, ${String(p.hairstyle)}, wearing ${String(p.clothing)})`;
       })
       .join('; ');
     const imagePrompt = isTitle

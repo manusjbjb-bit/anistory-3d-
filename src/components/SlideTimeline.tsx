@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -46,6 +46,9 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
   onMoveSlide,
 }) => {
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
+  // Thumbnails that failed to decode fall back to a clean placeholder
+  // instead of the browser's broken-image icon.
+  const [failedThumbs, setFailedThumbs] = useState<Set<string>>(new Set());
   const totalDuration = slides.reduce((sum, s) => sum + s.duration, 0);
 
   useEffect(() => {
@@ -57,7 +60,8 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
   }, [activeSlideIndex]);
 
   const getSceneImage = (slide: SlideItem) => {
-    if (slide.customImageUrl) return slide.customImageUrl;
+    const url = slide.customImageUrl || '';
+    if (url.startsWith('data:image/') || url.startsWith('http')) return url;
     const found = SCENE_ASSETS.find((a) => a.id === slide.sceneId);
     return found?.src || '';
   };
@@ -171,11 +175,16 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
             >
               {/* Thumbnail */}
               <div className="relative h-20 w-full bg-[#050507] overflow-hidden">
-                {thumbSrc ? (
+                {thumbSrc && !failedThumbs.has(`${slide.id}:${thumbSrc.slice(0, 64)}`) ? (
                   <img
                     src={thumbSrc}
                     alt={slide.kicker || `ស្លាយទី ${idx + 1}`}
                     referrerPolicy="no-referrer"
+                    onError={() =>
+                      setFailedThumbs((prev) =>
+                        new Set(prev).add(`${slide.id}:${thumbSrc.slice(0, 64)}`)
+                      )
+                    }
                     className="w-full h-full object-cover opacity-80 group-hover:opacity-95 transition-opacity"
                   />
                 ) : (
@@ -198,7 +207,10 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
                     ) : slide.sceneId === 'blood-eclipse' ? (
                       <Moon className="w-5 h-5 text-rose-400/85" />
                     ) : (
-                      <Film className="w-5 h-5 text-zinc-700" />
+                      <span className="flex flex-col items-center gap-1 text-zinc-400">
+                        <Film className="w-5 h-5 text-zinc-500" />
+                        <span className="text-[10px]">ឈុត {idx + 1}</span>
+                      </span>
                     )}
                   </div>
                 )}
