@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // GitHub Pages serves this repository under /anistory-3d-/.
+    base: '/anistory-3d-/',
     plugins: [
       react(),
       tailwindcss(),
