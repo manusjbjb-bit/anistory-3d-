@@ -185,6 +185,7 @@ export default function App() {
   const [useDeviceVoice, setUseDeviceVoice] = useState(false);
   const [autoImageStatus, setAutoImageStatus] = useState<string | null>(null);
   const autoImageRunningRef = useRef(false);
+  const autoImageSessionRef = useRef<Set<string>>(new Set());
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -331,26 +332,22 @@ export default function App() {
   }, [slides]);
 
   // Automatic per-scene 3D animation images: every slide without a current
-  // AI image gets one generated from its exact script moment (characters,
-  // action, background, camera) as soon as a Gemini key is saved. Runs in
-  // the background, once per slide+prompt; user uploads are never replaced.
+  // AI image gets one generated from its exact script moment. Gemini first
+  // (user's key); on quota/auth failure the free no-key fallback provider
+  // generates it instead, so slides never stay on a photorealistic photo.
+  // Runs with or without a Gemini key. User uploads are never replaced.
+  // Failures are only remembered for this session, so previously
+  // quota-failed slides retry automatically on next load.
   useEffect(() => {
     if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
     if (autoImageRunningRef.current) return;
-    if (!getStoredGeminiApiKey()) return;
-    let attempted: string[] = [];
-    try {
-      attempted = JSON.parse(localStorage.getItem('khmer3d_auto_image_attempted_web_v1') || '[]');
-    } catch {
-      attempted = [];
-    }
     const pending = slides
       .map((sl, idx) => ({ sl, idx, key: slideImagePromptKey(sl) }))
       .filter(
         ({ sl, key }) =>
           sl.sceneId !== 'pitch-black' &&
           sl.customImageStyle !== 'user' &&
-          !attempted.includes(`${sl.id}:${key}`) &&
+          !autoImageSessionRef.current.has(`${sl.id}:${key}`) &&
           (!sl.customImageUrl ||
             sl.customImageStyle !== 'cartoon3d' ||
             sl.customImagePromptKey !== key)
@@ -360,18 +357,19 @@ export default function App() {
     void (async () => {
       for (let i = 0; i < pending.length; i++) {
         const { sl, idx, key } = pending[i];
+        autoImageSessionRef.current.add(`${sl.id}:${key}`);
         setAutoImageStatus(
           `កំពុងបង្កើតរូប 3D Animation ស្វ័យប្រវត្តិ ${i + 1}/${pending.length} (ឈុត ${idx + 1})`
         );
-        attempted.push(`${sl.id}:${key}`);
-        try {
-          localStorage.setItem('khmer3d_auto_image_attempted_web_v1', JSON.stringify(attempted));
-        } catch {
-          // storage full: continue without the marker
-        }
         try {
           const prompt = buildSlideImagePrompt(sl, idx, settings.aspectRatio, productionBible);
-          const url = await generateSceneImage(prompt, settings.aspectRatio);
+          let seed = idx * 7919 + 13;
+          for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
+          const url = await generateSceneImage(prompt, settings.aspectRatio, {
+            seed,
+            onFallbackStatus: (msg) =>
+              setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`),
+          });
           setSlides((prev) =>
             prev.map((cur) =>
               cur.id === sl.id && cur.customImageStyle !== 'user'
@@ -384,23 +382,15 @@ export default function App() {
                 : cur
             )
           );
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : '';
-          if (/API Key|Quota/.test(msg)) {
-            attempted = attempted.filter((id) => id !== `${sl.id}:${key}`);
-            try {
-              localStorage.setItem('khmer3d_auto_image_attempted_web_v1', JSON.stringify(attempted));
-            } catch {
-              // ignore
-            }
-            setAutoImageStatus(msg);
-            break;
-          }
+        } catch {
+          // Both providers failed: keep procedural 3D fallback (never a
+          // photo) and retry on next load.
+          setAutoImageStatus(
+            `បង្កើតរូបឈុត ${idx + 1} មិនបាន — នឹងសាកម្តងទៀតពេលបើកក្រោយ`
+          );
         }
       }
-      setAutoImageStatus((cur) =>
-        cur && /API Key|Quota/.test(cur) ? cur : null
-      );
+      setAutoImageStatus(null);
       autoImageRunningRef.current = false;
     })();
   }, [slides, settings.visualMode, settings.aspectRatio, productionBible, showScriptModal]);

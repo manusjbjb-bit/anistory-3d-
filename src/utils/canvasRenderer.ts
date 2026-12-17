@@ -120,13 +120,14 @@ function drawBackgroundScene(
   images: Map<string, HTMLImageElement>,
   alpha = 1,
   offsetX = 0,
-  slideIndex = 0
+  slideIndex = 0,
+  hidePhoto = false
 ) {
   ctx.save();
   ctx.globalAlpha = alpha;
 
   const imgKey = slide.customImageUrl || slide.sceneId;
-  const img = images.get(imgKey);
+  const img = hidePhoto && !slide.customImageUrl ? undefined : images.get(imgKey);
 
   const proceduralScenes = new Set([
     'warm-aurora',
@@ -305,8 +306,32 @@ function drawBackgroundScene(
   }
 
   if (!img || slide.sceneId === 'pitch-black') {
-    ctx.fillStyle = '#050507';
-    ctx.fillRect(offsetX, 0, width, height);
+    if (hidePhoto && slide.sceneId !== 'pitch-black') {
+      // Stylized 3D-looking placeholder while the AI 3D image generates —
+      // never the photorealistic bundled photo in ai3d mode.
+      let hash = 0;
+      for (let i = 0; i < slide.sceneId.length; i++) hash = (hash * 31 + slide.sceneId.charCodeAt(i)) | 0;
+      const hue = Math.abs(hash) % 360;
+      const bg = ctx.createLinearGradient(offsetX, 0, offsetX + width, height);
+      bg.addColorStop(0, `hsl(${hue} 45% 16%)`);
+      bg.addColorStop(0.55, `hsl(${(hue + 40) % 360} 50% 24%)`);
+      bg.addColorStop(1, `hsl(${(hue + 90) % 360} 45% 12%)`);
+      ctx.fillStyle = bg;
+      ctx.fillRect(offsetX, 0, width, height);
+      for (let i = 0; i < 12; i++) {
+        const bx = offsetX + (((i * 0.23 + globalTime * 0.015 * (i % 2 ? -1 : 1)) % 1) + 1) % 1 * width;
+        const by = (((i * 0.31 - globalTime * 0.01) % 1) + 1) % 1 * height;
+        const r = Math.min(width, height) * (0.06 + (i % 4) * 0.04);
+        const orb = ctx.createRadialGradient(bx, by, 2, bx, by, r);
+        orb.addColorStop(0, 'rgba(255,220,170,0.20)');
+        orb.addColorStop(1, 'rgba(255,220,170,0)');
+        ctx.fillStyle = orb;
+        ctx.fillRect(offsetX, 0, width, height);
+      }
+    } else {
+      ctx.fillStyle = '#050507';
+      ctx.fillRect(offsetX, 0, width, height);
+    }
     ctx.restore();
     return;
   }
@@ -882,12 +907,13 @@ export function renderVideoFrame(params: RenderFrameParams) {
   // Three.js doll world is only a fallback while an image is still
   // generating / no key yet, or when the user picks 'procedural3d'.
   const visualMode = settings.visualMode || 'ai3d';
-  const hasScenePhoto = images.has(slide.sceneId);
+  // ai3d mode must NEVER fall back to the photorealistic bundled photo
+  // (user: «ចេញចឹងមិនមាន 3D»): while the AI 3D image is generating, or if
+  // generation fails, show the procedural 3D world instead.
   const useFull3DWorld =
     wants3DStudio &&
     !slide.customImageUrl &&
-    slide.sceneId !== 'pitch-black' &&
-    (visualMode === 'procedural3d' || !hasScenePhoto);
+    slide.sceneId !== 'pitch-black';
 
   let renderedFull3D = false;
   if (useFull3DWorld) {
@@ -922,24 +948,24 @@ export function renderVideoFrame(params: RenderFrameParams) {
     if (inTransition && prevSlide) {
       switch (slide.transition) {
         case 'crossfade':
-          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, 0, Math.max(0, slideIndex - 1));
-          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, easeInOutQuad(tNorm), 0, slideIndex);
+          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, 0, Math.max(0, slideIndex - 1), visualMode === 'ai3d');
+          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, easeInOutQuad(tNorm), 0, slideIndex, visualMode === 'ai3d');
           break;
         case 'dip-black':
           if (tNorm < 0.5) {
-            drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1 - tNorm * 2, 0, Math.max(0, slideIndex - 1));
+            drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1 - tNorm * 2, 0, Math.max(0, slideIndex - 1), visualMode === 'ai3d');
           } else {
-            drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, (tNorm - 0.5) * 2, 0, slideIndex);
+            drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, (tNorm - 0.5) * 2, 0, slideIndex, visualMode === 'ai3d');
           }
           break;
         case 'slide-push': {
           const push = easeOutCubic(tNorm);
-          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, -push * width, Math.max(0, slideIndex - 1));
-          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, (1 - push) * width, slideIndex);
+          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, -push * width, Math.max(0, slideIndex - 1), visualMode === 'ai3d');
+          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, (1 - push) * width, slideIndex, visualMode === 'ai3d');
           break;
         }
         case 'glitch-flash': {
-          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex);
+          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex, visualMode === 'ai3d');
           if (tNorm < 0.35) {
             ctx.fillStyle =
               Math.floor(tNorm * 24) % 2 === 0
@@ -951,7 +977,7 @@ export function renderVideoFrame(params: RenderFrameParams) {
         }
       }
     } else {
-      drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex);
+      drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex, visualMode === 'ai3d');
     }
   }
 

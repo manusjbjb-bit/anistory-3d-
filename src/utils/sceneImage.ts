@@ -163,34 +163,110 @@ export function buildSlideImagePrompt(
   return parts.join(' ');
 }
 
-async function compressToDataUrl(base64: string, mimeType: string): Promise<string> {
+async function compressToDataUrl(base64: string, mimeType: string, cropBottomRatio = 0): Promise<string> {
   const img = new Image();
   await new Promise<void>((resolve, reject) => {
     img.onload = () => resolve();
     img.onerror = () => reject(new Error('image decode failed'));
     img.src = `data:${mimeType};base64,${base64}`;
   });
+  const srcH = Math.max(1, Math.round(img.naturalHeight * (1 - cropBottomRatio)));
   const maxW = 1024;
   const scale = Math.min(1, maxW / Math.max(1, img.naturalWidth));
   const w = Math.max(1, Math.round(img.naturalWidth * scale));
-  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const h = Math.max(1, Math.round(srcH * scale));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (!ctx) return `data:${mimeType};base64,${base64}`;
-  ctx.drawImage(img, 0, 0, w, h);
+  ctx.drawImage(img, 0, 0, img.naturalWidth, srcH, 0, 0, w, h);
   return canvas.toDataURL('image/jpeg', 0.72);
 }
 
-export async function generateSceneImage(
+export interface SceneImageOptions {
+  seed?: number;
+  onFallbackStatus?: (message: string) => void;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Shorten the long Gemini prompt for the free provider (URL length limits):
+// keep the style/scene/action direction, drop the Khmer story quote.
+function fallbackPrompt(prompt: string): string {
+  const cleaned = prompt
+    .replace(/Story moment for context only[^"]*"[^"]*"/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const head =
+    'Pixar DreamWorks 3D cartoon animation film still, stylized 3D rendered characters, ' +
+    'expressive eyes, subsurface scattering skin, cinematic lighting, ' +
+    'NOT photorealistic, NOT live-action, NOT a photo, no text, no watermark. ';
+  return (head + cleaned).slice(0, 1100);
+}
+
+// Free no-key fallback: Pollinations image API (CORS-enabled, verified
+// 2026-12-17; anonymous tier allows ~1 image / 45s per network, so we wait
+// out its retry-after instead of giving up). Prompt leaves the browser to
+// pollinations.ai. Result is converted to a data URL (canvas/export safe)
+// and the bottom watermark strip is cropped off.
+async function generateViaPollinations(
   prompt: string,
-  aspectRatio: string
+  aspectRatio: string,
+  seed: number,
+  onStatus?: (message: string) => void
 ): Promise<string> {
-  const apiKey = getStoredGeminiApiKey();
-  if (!apiKey) {
-    throw new Error('API Key មិនទាន់មាន — សូមបញ្ចូល Gemini API Key ក្នុងផ្ទាំង Script។');
+  const dims =
+    aspectRatio === '9:16'
+      ? { width: 576, height: 1024 }
+      : aspectRatio === '1:1'
+        ? { width: 768, height: 768 }
+        : { width: 1024, height: 576 };
+  const url =
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(fallbackPrompt(prompt))}` +
+    `?width=${dims.width}&height=${dims.height}&seed=${seed}&model=sana&nologo=true&referrer=khmer3d-studio`;
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const res = await fetch(url);
+      const type = res.headers.get('content-type') || '';
+      if (res.ok && type.startsWith('image/')) {
+        const blob = await res.blob();
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+          reader.onerror = () => reject(new Error('read failed'));
+          reader.readAsDataURL(blob);
+        });
+        return await compressToDataUrl(base64, type.split(';')[0], 0.09);
+      }
+      const body = await res.text().catch(() => '');
+      const retryMatch = body.match(/Retry after (\d+)s/i);
+      if (res.status === 402 || res.status === 429 || retryMatch) {
+        const waitSec = Math.min(60, Math.max(5, retryMatch ? parseInt(retryMatch[1], 10) + 2 : 20));
+        onStatus?.(
+          `Quota Gemini ពេញ — កំពុងបង្កើតរូប 3D ដោយឥតគិតថ្លៃ (រង់ចាំ ${waitSec} វិនាទី)…`
+        );
+        await sleep(waitSec * 1000);
+        continue;
+      }
+      throw new Error(`free image provider ${res.status}`);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (/free image provider 4\d\d/.test(lastError.message)) throw lastError;
+      await sleep(5000);
+    }
   }
+  throw lastError ?? new Error('បង្កើតរូប 3D Animation មិនបាន សូមសាកម្តងទៀត។');
+}
+
+async function generateViaGemini(
+  prompt: string,
+  aspectRatio: string,
+  apiKey: string
+): Promise<string> {
   let lastError: Error | null = null;
   for (const model of IMAGE_MODELS) {
     try {
@@ -213,15 +289,10 @@ export async function generateSceneImage(
         const detail = (data?.error as Record<string, unknown> | undefined)?.message as
           | string
           | undefined;
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
-          throw new Error(
-            `Gemini API Key មិនត្រឹមត្រូវ ឬ Key នេះគ្មានសិទ្ធិបង្កើតរូបភាព (${res.status})។${detail ? ' ' + detail : ''}`
-          );
-        }
         if (res.status === 429) {
-          throw new Error('Quota បង្កើតរូបភាព Gemini ពេញបណ្តោះអាសន្ន សូមរង់ចាំបន្តិចហើយសាកម្តងទៀត។');
+          throw new Error('Quota បង្កើតរូបភាព Gemini ពេញបណ្តោះអាសន្ន។');
         }
-        throw new Error(`Gemini image ឆ្លើយកូដ ${res.status}${detail ? ': ' + detail : ''}`);
+        throw new Error(`Gemini image ${res.status}${detail ? ': ' + detail : ''}`);
       }
       const candidates = data?.candidates as
         | Array<{
@@ -232,13 +303,35 @@ export async function generateSceneImage(
         | undefined;
       const part = (candidates?.[0]?.content?.parts ?? []).find((p) => p.inlineData?.data);
       if (!part?.inlineData?.data) {
-        throw new Error('Gemini មិនបានត្រឡប់រូបភាពទេ សូមសាកម្តងទៀត។');
+        throw new Error('Gemini មិនបានត្រឡប់រូបភាពទេ។');
       }
       return await compressToDataUrl(part.inlineData.data, part.inlineData.mimeType || 'image/png');
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
-      if (/API Key|Quota/.test(lastError.message)) throw lastError;
+      if (/Quota/.test(lastError.message)) throw lastError;
     }
   }
-  throw lastError ?? new Error('បង្កើតរូប 3D Animation មិនបាន សូមសាកម្តងទៀត។');
+  throw lastError ?? new Error('Gemini image failed');
+}
+
+// Gemini first (quality/consistency, user's key); on quota/auth/model
+// failure — or no key at all — automatically fall back to the free
+// no-key provider so slides still get true 3D-animation-style images.
+export async function generateSceneImage(
+  prompt: string,
+  aspectRatio: string,
+  options: SceneImageOptions = {}
+): Promise<string> {
+  const seed = Math.abs(options.seed ?? 42) % 1000000;
+  const apiKey = getStoredGeminiApiKey();
+  if (apiKey) {
+    try {
+      return await generateViaGemini(prompt, aspectRatio, apiKey);
+    } catch {
+      options.onFallbackStatus?.(
+        'Quota Gemini ពេញ — កំពុងបង្កើតរូប 3D Animation ដោយឥតគិតថ្លៃ…'
+      );
+    }
+  }
+  return generateViaPollinations(prompt, aspectRatio, seed, options.onFallbackStatus);
 }
