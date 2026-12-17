@@ -902,10 +902,10 @@ export function renderVideoFrame(params: RenderFrameParams) {
 
   const wants3DStudio = settings.show3DCharacters !== false && Boolean(character3D);
 
-  // Default 'ai3d': per-scene Gemini-generated 3D animation still fills the
+  // Default 'ai3d': per-scene free-generated 3D animation still fills the
   // frame (characters already inside it, scene-matched). The procedural
   // Three.js doll world is only a fallback while an image is still
-  // generating / no key yet, or when the user picks 'procedural3d'.
+  // generating, or when the user picks 'procedural3d'.
   const visualMode = settings.visualMode || 'ai3d';
   // ai3d mode must NEVER fall back to the photorealistic bundled photo
   // (user: «ចេញចឹងមិនមាន 3D»): while the AI 3D image is generating, or if

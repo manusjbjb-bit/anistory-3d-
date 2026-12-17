@@ -980,7 +980,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
         {activeTab === 'audio' && (
           <>
-            {/* Khmer Spoken Narration (Gemini TTS) */}
+            {/* Khmer Spoken Narration (Edge Piseth/Sreymom) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-200">

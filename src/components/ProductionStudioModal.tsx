@@ -762,10 +762,10 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
             </div>
           )}
 
-          {/* TAB 4: AUTOMATIC QUALITY CONTROL + LIVE MULTIMODAL AI VISION QC */}
+          {/* TAB 4: AUTOMATIC QUALITY CONTROL + MANUAL VISUAL QC (NO KEY) */}
           {activeTab === 'qc' && (
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Summary & Live Vision QC Control Bar */}
+              {/* Summary & Manual Visual QC Control Bar */}
               <div className="p-4 rounded-xl bg-[#13131A] border border-white/[0.08] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">
@@ -773,7 +773,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       ត្រួតពិនិត្យគុណភាពរូបភាព 3D & ចលនាស្វ័យប្រវត្តិ (Visual Quality Control)
                     </div>
                     <div className="text-xs text-zinc-400 font-mono-tabular">
-                      QC មូលដ្ឋាន៖ {totalPassedShots}/{slides.length} ឈុត · AI Vision ពិនិត្យរូប 3D ពិតប្រាកដ៖ {Object.keys(visualQcMap).length}/{slides.length} ឈុត
+                      QC មូលដ្ឋាន៖ {totalPassedShots}/{slides.length} ឈុត · ពិនិត្យរូបដោយដៃ (មិនប្រើ key)៖ {Object.keys(visualQcMap).length}/{slides.length} ឈុត
                     </div>
                   </div>
 
@@ -789,7 +789,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       ) : (
                         <Eye className="w-3.5 h-3.5 text-sky-400" />
                       )}
-                      <span>ពិនិត្យរូប 3D (AI Vision)</span>
+                      <span>ពិនិត្យរូប 3D ដោយដៃ</span>
                     </button>
                     <button
                       type="button"
@@ -833,7 +833,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                 )}
               </div>
 
-              {/* Per-shot QC & Live Vision Visual Proof */}
+              {/* Per-shot QC & Visual Proof */}
               <div className="space-y-3">
                 {qcReports.map((report, idx) => {
                   const slide = slides[idx];
@@ -870,7 +870,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <span className="text-xs font-mono-tabular text-zinc-400">
                             {report.passCount}/{report.totalChecks}
-                            {visualQc ? ` · Vision ${visualQc.visualScore}/100` : ''}
+                            {visualQc ? ' · មិនទាន់ផ្ទៀងផ្ទាត់' : ''}
                           </span>
                           <button
                             type="button"
@@ -925,7 +925,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                         </div>
                       )}
 
-                      {/* Live AI Vision Inspection Proof (Rendered 3D Frame + Observed Scene + Mismatches) */}
+                      {/* Manual inspection proof (rendered frame + notes) */}
                       {visualQc && (
                         <div className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-3 p-3 rounded-lg bg-[#0B0B10] border border-white/[0.08]">
                           <div className="space-y-1.5">
@@ -944,7 +944,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                     : 'text-amber-400 font-semibold'
                                 }
                               >
-                                {visualQc.matchesScript ? 'ឆ្លងកាត់ AI Vision' : 'មិនទាន់ត្រូវ Script'}
+                                {visualQc.matchesScript ? 'ឆ្លងកាត់' : 'ពិនិត្យដោយភ្នែក'}
                               </span>
                               <span className="text-zinc-300">{visualQc.visualScore}/100</span>
                             </div>
@@ -969,7 +969,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           <div className="space-y-2 text-xs">
                             <div>
                               <span className="text-zinc-500 block text-[11px]">
-                                អ្វីដែល AI Vision ឃើញក្នុងរូប 3D ពិតប្រាកដ៖
+                                ចំណាំពិនិត្យរូប 3D (មិនប្រើ key)៖
                               </span>
                               <p className="text-zinc-200 leading-relaxed mt-0.5">
                                 {visualQc.observedScene}
@@ -1042,7 +1042,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                 </div>
                 <ul className="text-xs text-zinc-300 space-y-1.5 leading-relaxed list-disc pl-5">
                   <li>
-                    <strong className="text-white">Universal 3D Acting Engine & Live AI Vision QC (១០០% ឥតគិតថ្លៃ)៖</strong> បន្ថែមពីលើចលនា 3D ដែលបានកំណត់ជាមុន ប្រព័ន្ធឥឡូវមានម៉ាស៊ីន <span className="text-zinc-100">Parametric Skeletal Keyframe Animation</span> (បង្កើតចលនាឆ្អឹងថ្មីៗតាម Script ដោយស្វ័យប្រវត្តិ) + <span className="text-zinc-100">Procedural 3D Prop Composer</span> (បង្កើតវត្ថុកាន់ថ្មីៗ) + <span className="text-zinc-100">AI Vision Visual QC</span> ដែលពិនិត្យរូបភាព 3D ពិតប្រាកដ និងជួសជុលស្វ័យប្រវត្តិមុនបន្តទៅឈុតបន្ទាប់។
+                    <strong className="text-white">Universal 3D Acting Engine & Manual Visual QC (១០០% ឥតគិតថ្លៃ មិនប្រើ key)៖</strong> បន្ថែមពីលើចលនា 3D ដែលបានកំណត់ជាមុន ប្រព័ន្ធឥឡូវមានម៉ាស៊ីន <span className="text-zinc-100">Parametric Skeletal Keyframe Animation</span> (បង្កើតចលនាឆ្អឹងថ្មីៗតាម Script ដោយស្វ័យប្រវត្តិ) + <span className="text-zinc-100">Procedural 3D Prop Composer</span> (បង្កើតវត្ថុកាន់ថ្មីៗ) + <span className="text-zinc-100">Manual Visual QC</span> ដែលបង្ហាញរូបភាព 3D ពិតប្រាកដឱ្យពិនិត្យដោយភ្នែក និងជួសជុល (បង្កើតរូបថ្មីឥតគិតថ្លៃ) មុនបន្តទៅឈុតបន្ទាប់។
                   </li>
                   <li>
                     <strong className="text-white">ដែនកំណត់នៃ Three.js ធៀបនឹង AI Video Diffusion៖</strong> Three.js អាចបង្កើតពិភព 3D, វត្ថុ និងចលនាឆ្អឹងស្វ័យប្រវត្តិបានលឿន និងឥតគិតថ្លៃក្នុង Browser ប៉ុន្តែសម្រាប់ចលនាមនុស្សកម្រិតភាពយន្តស្មុគស្មាញខ្លាំង (ដូចជាការបត់សម្លៀកបំពាក់ ឬទឹកហូរប្រាកដនិយម) ត្រូវការម៉ាស៊ីន AI Video Generation ខាងក្រៅ (ដូចជា Veo / Kling / Runway)។ ស្ទូឌីយោនេះបង្កើត <span className="text-zinc-100">Image Prompt, Image-to-Video Prompt និង Negative Prompt</span> ពេញលេញគ្រប់ឈុតរួចជាស្រេចសម្រាប់នាំទៅប្រើបន្ត។

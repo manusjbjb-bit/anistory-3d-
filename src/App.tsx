@@ -59,10 +59,9 @@ import { Character3DRenderer } from './utils/character3DEngine';
 import { deriveProductionBibleFromSlides } from './utils/productionQc';
 import {
   BrowserAiError,
-  getStoredGeminiApiKey,
-  regenerateShotWithGemini,
+  regenerateShotFree,
   synthesizeKhmerVoice,
-  visualQcWithGemini,
+  visualQcFree,
 } from './utils/browserAi';
 import {
   buildSlideImagePrompt,
@@ -332,12 +331,10 @@ export default function App() {
   }, [slides]);
 
   // Automatic per-scene 3D animation images: every slide without a current
-  // AI image gets one generated from its exact script moment. Gemini first
-  // (user's key); on quota/auth failure the free no-key fallback provider
-  // generates it instead, so slides never stay on a photorealistic photo.
-  // Runs with or without a Gemini key. User uploads are never replaced.
-  // Failures are only remembered for this session, so previously
-  // quota-failed slides retry automatically on next load.
+  // AI image gets one generated FREE (no API key) from its exact script
+  // moment, sequentially at ~45s per image, so slides never stay on a
+  // photorealistic photo. User uploads are never replaced. Failures are
+  // only remembered for this session and retry on next load.
   useEffect(() => {
     if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
     if (autoImageRunningRef.current) return;
@@ -363,7 +360,7 @@ export default function App() {
         const { sl, idx, key } = pending[i];
         autoImageSessionRef.current.add(`${sl.id}:${key}`);
         setAutoImageStatus(
-          `កំពុងបង្កើតរូប 3D Animation ស្វ័យប្រវត្តិ ${i + 1}/${pending.length} (ឈុត ${idx + 1})`
+          `កំពុងបង្កើតរូប 3D ឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
         );
         try {
           const prompt = buildSlideImagePrompt(sl, idx, settings.aspectRatio, productionBible);
@@ -371,7 +368,7 @@ export default function App() {
           for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
           const url = await generateSceneImage(prompt, settings.aspectRatio, {
             seed,
-            onFallbackStatus: (msg) =>
+            onStatus: (msg) =>
               setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`),
           });
           setSlides((prev) =>
@@ -387,7 +384,7 @@ export default function App() {
             )
           );
         } catch {
-          // Both providers failed: keep procedural 3D fallback (never a
+          // Free provider failed: keep procedural 3D fallback (never a
           // photo) and retry on next load.
           setAutoImageStatus(
             `បង្កើតរូបឈុត ${idx + 1} មិនបាន — នឹងសាកម្តងទៀតពេលបើកក្រោយ`
@@ -1200,7 +1197,7 @@ export default function App() {
         const activeBible =
           productionBible ||
           deriveProductionBibleFromSlides(slides, settings.title, settings.storyGenre);
-        const data = (await regenerateShotWithGemini({
+        const data = (await regenerateShotFree({
           slide: target as unknown as Record<string, unknown> & { text: string },
           slideIndex: index,
           totalSlides: slides.length,
@@ -1240,7 +1237,7 @@ export default function App() {
         setVisualQcError(
           err instanceof Error
             ? err.message
-            : 'មិនអាចបង្កើតឈុតនេះឡើងវិញបានទេ។ សូមពិនិត្យ Gemini API Key នៅក្នុងផ្ទាំងនាំចូល Script។'
+            : 'មិនអាចបង្កើតឈុតនេះឡើងវិញបានទេ។ សូមសាកល្បងម្តងទៀត។'
         );
         return null;
       } finally {
@@ -1250,7 +1247,7 @@ export default function App() {
     [productionBible, regeneratingSlideId, settings.storyGenre, settings.title, slides]
   );
 
-  // Inspect a single slide's ACTUAL rendered 3D image against the script using Gemini Vision
+  // Capture a slide frame for honest manual visual QC (no-key mode: no vision model, never a fake PASS)
   const inspectShotVisually = useCallback(
     async (index: number, slideToInspect: SlideItem): Promise<VisualQcResult | null> => {
       const snapshotUrl = captureSlideSnapshot(index, slideToInspect);
@@ -1275,7 +1272,7 @@ export default function App() {
             : ''),
       ].filter(Boolean);
 
-      const data = (await visualQcWithGemini({
+      const data = (await visualQcFree({
         imageBase64: snapshotUrl,
         scriptText: slideToInspect.text,
         expectedLocation: slideToInspect.production?.location || slideToInspect.sceneId,
@@ -1521,6 +1518,9 @@ export default function App() {
         >
           ស្ទូឌីយោវីដេអូខ្មែរ
         </a>
+        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0">
+          មិនប្រើ Gemini key · Free
+        </span>
 
         {/* Zone 2: Concise single-line navigation links (Desktop) */}
         <nav

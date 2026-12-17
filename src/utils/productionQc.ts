@@ -348,14 +348,14 @@ export function runAutomaticQc(
         key: 'characterIdentity',
         label: 'អត្តសញ្ញាណតួអង្គ 3D (Visual Identity)',
         status: 'pass',
-        detail: `ឆ្លងកាត់ AI Vision ផ្ទៀងផ្ទាត់រូប 3D (${visualQc.identityScore}/100) · ID: ${boundIds.join(' + ') || slide.characterName || '—'}`,
+        detail: `បានផ្ទៀងផ្ទាត់រូប 3D (${visualQc.identityScore}/100) · ID: ${boundIds.join(' + ') || slide.characterName || '—'}`,
       });
     } else if (visualQc?.referenceChecked && !visualQc.identityPassed) {
       checks.push({
         key: 'characterIdentity',
         label: 'អត្តសញ្ញាណតួអង្គ 3D (Visual Identity)',
         status: 'warn',
-        detail: `AI Vision រកឃើញភាពខុសពីរូបយោង (${visualQc.identityScore}/100) · ត្រូវជួសជុល 3D Rig ឬ Regenerate`,
+        detail: `រកឃើញភាពខុសពីរូបយោង (${visualQc.identityScore}/100) · ត្រូវជួសជុល 3D Rig ឬ Regenerate`,
       });
     } else {
       checks.push({
@@ -364,7 +364,7 @@ export function runAutomaticQc(
         status: 'warn',
         detail:
           boundIds.length > 0
-            ? `បានភ្ជាប់ ID (${boundIds.join(' + ')}) ប៉ុន្តែមិនទាន់ពិនិត្យរូប 3D ពិតប្រាកដទេ — ចុច «ពិនិត្យរូប 3D (AI Vision)»`
+            ? `បានភ្ជាប់ ID (${boundIds.join(' + ')}) ប៉ុន្តែមិនទាន់ពិនិត្យរូប 3D ពិតប្រាកដទេ — ចុច «ពិនិត្យរូប 3D ដោយដៃ»`
             : 'មិនទាន់ភ្ជាប់ Character ID និងមិនទាន់ពិនិត្យរូប 3D ទេ — សូមអនុវត្តរូបយោងថ្មី',
       });
     }
@@ -554,7 +554,7 @@ export function buildProductionMarkdown(
 
   lines.push('## 4. PLATFORM CAPABILITIES & HONEST LIMITATION DISCLOSURE');
   lines.push(
-    '- **Completed Live In-App (Free)**: Full chronological script parsing, Character Bible & real-time Three.js 3D Character Reference Portraits, Location Continuity mapping, Real-Time 3D WebGL Cartoon Animation with lip-sync, gestures, lighting & weather, Khmer Multi-Voice Neural TTS, Background Music & SFX, Automatic QC + AI Vision Identity Check + AI Single-Shot Regeneration, and final WebM/MP4 Video Export.'
+    '- **Completed Live In-App (Free)**: Full chronological script parsing, Character Bible & real-time Three.js 3D Character Reference Portraits, Location Continuity mapping, Real-Time 3D WebGL Cartoon Animation with lip-sync, gestures, lighting & weather, Khmer Multi-Voice Neural TTS, Background Music & SFX, Automatic QC + Manual Visual Check (no API key) + Single-Shot Regeneration, and final WebM/MP4 Video Export.'
   );
   lines.push(
     '- **External / Optional Pipeline**: Cloud diffusion raster video generation (e.g. external Veo/Runway/Kling I2V video synthesis) requires a separate paid external video diffusion platform. All shot-by-shot Image Prompts, Image-to-Video Prompts, and Negative Prompts are exported above ready for direct use in any external pipeline if desired.'

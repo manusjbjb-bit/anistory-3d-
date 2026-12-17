@@ -68,7 +68,7 @@ export type TextPosition = 'top' | 'center' | 'bottom';
 
 export type AspectRatioMode = '16:9' | '9:16';
 
-// 'ai3d' = per-scene Gemini-generated Pixar-style 3D animation stills (default);
+// 'ai3d' = per-scene free-generated Pixar-style 3D animation stills (default, no API key);
 // 'procedural3d' = built-in Three.js doll world.
 export type VisualMode = 'ai3d' | 'procedural3d';
 

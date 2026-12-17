@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Crown, FileText, Heart, KeyRound, Loader2, Lock, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { BookOpen, Crown, FileText, Heart, Loader2, Lock, Sparkles, Trash2, Users, X } from 'lucide-react';
 import {
   CHARACTER_ARCHETYPES,
   HOTEL_REFERENCE_SHEET_URL,
@@ -8,11 +8,7 @@ import {
   SCENE_ASSETS,
   STORY_GENRE_LABELS,
 } from '../data/storySlides';
-import {
-  getStoredGeminiApiKey,
-  parseScriptWithGemini,
-  saveGeminiApiKey,
-} from '../utils/browserAi';
+import { parseScriptFree } from '../utils/browserAi';
 import type {
   AmbientMood,
   CameraMotionType,
@@ -291,7 +287,6 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   const [lockHotelReferenceCast, setLockHotelReferenceCast] = useState(false);
   const [statusStep, setStatusStep] = useState<'idle' | 'parsing' | 'voicing'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [geminiApiKey, setGeminiApiKey] = useState(() => getStoredGeminiApiKey());
 
   useEffect(() => {
     if (isOpen) {
@@ -299,7 +294,6 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         .map((s) => (s.subtext?.trim() ? `${s.text}\n${s.subtext}` : s.text))
         .join('\n\n');
       setRawScript(combined);
-      setGeminiApiKey(getStoredGeminiApiKey());
       setErrorMsg(null);
       setStatusStep('idle');
     }
@@ -317,22 +311,14 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   // 1-Click Universal AI Auto Cast & Generate (works for ANY genre + Multi-Voice Khmer TTS)
   const handleAutoCastGenerate = async () => {
     if (!rawScript.trim() || isBusy) return;
-    if (!geminiApiKey.trim()) {
-      setErrorMsg(
-        'សូមបញ្ចូល Gemini API Key នៅក្នុងប្រអប់ខាងលើជាមុនសិន។ Key នឹងរក្សាទុកតែក្នុង browser នេះប៉ុណ្ណោះ។'
-      );
-      return;
-    }
-    saveGeminiApiKey(geminiApiKey);
     setErrorMsg(null);
     setStatusStep('parsing');
 
     try {
-      const data = await parseScriptWithGemini({
+      const data = await parseScriptFree({
         script: rawScript.trim(),
         genre: selectedGenre,
         lockedCharacters: lockHotelReferenceCast ? LOCKED_HOTEL_CHARACTERS : [],
-        apiKey: geminiApiKey,
       });
 
       const rawSlides = Array.isArray(data.slides) ? data.slides : [];
@@ -411,14 +397,14 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           typeof c.hairColor === 'string' && HEX_COLOR_RE.test(c.hairColor.trim())
             ? c.hairColor.trim()
             : undefined;
-        // Hotel reference IDs may still be returned by older Gemini prompt versions.
+        // Hotel reference IDs may still appear from older saved projects.
         // Only honor them when the user explicitly enables the hotel reference cast.
         const lockedProfile =
           lockHotelReferenceCast && id ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined;
         const isReservedHotelId = Boolean(id && LOCKED_HOTEL_CHAR_MAP.has(id));
         const effectiveCharacterId =
           !lockHotelReferenceCast && isReservedHotelId
-            ? `story_${idx + 1}_${(name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
+            ? `story_${characterProfiles.length + 1}_${(name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
             : id || `char_${name}`;
         const appearance: CharacterAppearance = lockedProfile
           ? { ...lockedProfile.appearance }
@@ -1032,29 +1018,15 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
             ដើម្បីបង្កើត<span className="text-rose-300 font-medium">តួអង្គ 3D Animation</span> (មានចលនាមាត់ ភ្នែក និងកាយវិការដៃតាមអារម្មណ៍) រូបភាពឈុត និងសំឡេងខ្មែរតាមតួអង្គស្វ័យប្រវត្តិ។
           </p>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="gemini-api-key"
-              className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-              Gemini API Key (សម្រាប់វិភាគ Script និងត្រួតពិនិត្យរូបភាព)
-            </label>
-            <input
-              id="gemini-api-key"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={isBusy}
-              value={geminiApiKey}
-              onChange={(e) => setGeminiApiKey(e.target.value)}
-              onBlur={() => saveGeminiApiKey(geminiApiKey)}
-              placeholder="បិទភ្ជាប់ Gemini API Key នៅទីនេះ"
-              className="w-full px-3.5 min-h-[42px] text-sm text-zinc-100 bg-[#0A0A0E] border border-white/[0.12] rounded-lg focus:outline-none focus:border-amber-500 disabled:opacity-60"
-            />
-            <p className="text-[11px] leading-relaxed text-zinc-500">
-              Key រក្សាទុកតែក្នុង browser នេះ (localStorage) ហើយផ្ញើដោយផ្ទាល់ទៅ Gemini
-              ប៉ុណ្ណោះ មិនផ្ញើទៅ server របស់កម្មវិធីទេ។
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.07] px-3.5 py-3 space-y-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              មិនប្រើ Gemini key · Free ទាំងស្រុង
+            </div>
+            <p className="text-[11px] leading-relaxed text-zinc-400">
+              មិនចាំបាច់បញ្ចូល Key ទេ។ វិភាគ Script ក្នុង browser, រូប 3D Cartoon
+              បង្កើតឥតគិតថ្លៃម្តងមួយឈុត (ប្រហែល 45 វិនាទីក្នុងមួយរូប) និងសំឡេងខ្មែរ
+              Piseth/Sreymom ដូចមុន។
             </p>
           </div>
 

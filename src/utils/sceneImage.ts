@@ -1,18 +1,14 @@
-// Per-scene Pixar-style 3D cartoon animation stills generated with the
-// user's own Gemini key. Each slide gets its OWN image matching its exact
-// characters, action, background and camera — instead of the procedural
-// doll world / repeated bundled background.
+// Per-scene Pixar-style 3D cartoon animation stills generated FREE with
+// no API key (Pollinations image provider). Each slide gets its OWN image
+// matching its exact characters, action, background and camera — instead
+// of the procedural doll world / repeated bundled background.
 import { SCENE_ASSETS } from '../data/storySlides';
 import type { CharacterArchetype, ProductionBible, SlideItem } from '../types/studio';
-import { getStoredGeminiApiKey } from './browserAi';
 
-const IMAGE_MODELS = [
-  'gemini-3.1-flash-image',
-  'gemini-3.1-flash-lite-image',
-  'gemini-2.5-flash-image',
-];
-
-const SCENE_IMAGE_PROMPT_VERSION = 'distinct-scene-frames-v2';
+// Bumped 2026-12-17 for the no-Gemini-key switch: slides generated under
+// the old Gemini-first flow (or stuck on quota/photorealistic fallbacks)
+// regenerate once through the free provider. User uploads never replaced.
+const SCENE_IMAGE_PROMPT_VERSION = 'free-no-key-v3';
 
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
   narrator: 'a Cambodian storyteller in his 40s with short black hair, wearing a dark shirt',
@@ -195,16 +191,16 @@ async function compressToDataUrl(base64: string, mimeType: string, cropBottomRat
 
 export interface SceneImageOptions {
   seed?: number;
-  onFallbackStatus?: (message: string) => void;
+  onStatus?: (message: string) => void;
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Shorten the long Gemini prompt for the free provider (URL length limits):
-// keep the style/scene/action direction, drop the Khmer story quote.
-function fallbackPrompt(prompt: string): string {
+// Shorten the long director prompt for the free provider (URL length
+// limits): keep the style/scene/action direction, drop the Khmer quote.
+function freePrompt(prompt: string): string {
   const cleaned = prompt
     .replace(/Story moment for context only[^"]*"[^"]*"/, '')
     .replace(/\s+/g, ' ')
@@ -216,11 +212,12 @@ function fallbackPrompt(prompt: string): string {
   return (head + cleaned).slice(0, 1100);
 }
 
-// Free no-key fallback: Pollinations image API (CORS-enabled, verified
-// 2026-12-17; anonymous tier allows ~1 image / 45s per network, so we wait
-// out its retry-after instead of giving up). Prompt leaves the browser to
-// pollinations.ai. Result is converted to a data URL (canvas/export safe)
-// and the bottom watermark strip is cropped off.
+// Free no-key PRIMARY provider: Pollinations image API (CORS-enabled,
+// verified 2026-12-17; anonymous tier allows ~1 image / 45s per network,
+// so requests run through a sequential queue with 45s spacing and we wait
+// out its retry-after instead of giving up). The scene prompt leaves the
+// browser to pollinations.ai. Result is converted to a data URL
+// (canvas/export safe) and the bottom watermark strip is cropped off.
 async function generateViaPollinations(
   prompt: string,
   aspectRatio: string,
@@ -234,12 +231,19 @@ async function generateViaPollinations(
         ? { width: 768, height: 768 }
         : { width: 1024, height: 576 };
   const url =
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(fallbackPrompt(prompt))}` +
+    `https://image.pollinations.ai/prompt/${encodeURIComponent(freePrompt(prompt))}` +
     `?width=${dims.width}&height=${dims.height}&seed=${seed}&model=sana&nologo=true&referrer=khmer3d-studio`;
   let lastError: Error | null = null;
   for (let attempt = 0; attempt < 10; attempt++) {
     try {
-      const res = await fetch(url);
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 150_000);
+      let res: Response;
+      try {
+        res = await fetch(url, { signal: controller.signal });
+      } finally {
+        window.clearTimeout(timeout);
+      }
       const type = res.headers.get('content-type') || '';
       if (res.ok && type.startsWith('image/')) {
         const blob = await res.blob();
@@ -252,11 +256,11 @@ async function generateViaPollinations(
         return await compressToDataUrl(base64, type.split(';')[0], 0.09);
       }
       const body = await res.text().catch(() => '');
-      const retryMatch = body.match(/Retry after (\d+)s/i);
+      const retryMatch = body.match(/Retry after (\d+)s/i) || body.match(/wait (\d+) seconds/i);
       if (res.status === 402 || res.status === 429 || retryMatch) {
         const waitSec = Math.min(60, Math.max(5, retryMatch ? parseInt(retryMatch[1], 10) + 2 : 20));
         onStatus?.(
-          `Quota Gemini ពេញ — កំពុងបង្កើតរូប 3D ដោយឥតគិតថ្លៃ (រង់ចាំ ${waitSec} វិនាទី)…`
+          `រូប 3D ឥតគិតថ្លៃ៖ រង់ចាំ ${waitSec} វិនាទី…`
         );
         await sleep(waitSec * 1000);
         continue;
@@ -271,76 +275,45 @@ async function generateViaPollinations(
   throw lastError ?? new Error('បង្កើតរូប 3D Animation មិនបាន សូមសាកម្តងទៀត។');
 }
 
-async function generateViaGemini(
-  prompt: string,
-  aspectRatio: string,
-  apiKey: string
-): Promise<string> {
-  let lastError: Error | null = null;
-  for (const model of IMAGE_MODELS) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseModalities: ['IMAGE'],
-              imageConfig: { aspectRatio },
-            },
-          }),
-        }
-      );
-      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!res.ok) {
-        const detail = (data?.error as Record<string, unknown> | undefined)?.message as
-          | string
-          | undefined;
-        if (res.status === 429) {
-          throw new Error('Quota បង្កើតរូបភាព Gemini ពេញបណ្តោះអាសន្ន។');
-        }
-        throw new Error(`Gemini image ${res.status}${detail ? ': ' + detail : ''}`);
-      }
-      const candidates = data?.candidates as
-        | Array<{
-            content?: {
-              parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }>;
-            };
-          }>
-        | undefined;
-      const part = (candidates?.[0]?.content?.parts ?? []).find((p) => p.inlineData?.data);
-      if (!part?.inlineData?.data) {
-        throw new Error('Gemini មិនបានត្រឡប់រូបភាពទេ។');
-      }
-      return await compressToDataUrl(part.inlineData.data, part.inlineData.mimeType || 'image/png');
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      if (/Quota/.test(lastError.message)) throw lastError;
-    }
-  }
-  throw lastError ?? new Error('Gemini image failed');
-}
+// Sequential free-image queue: one request at a time, starts spaced at
+// least ~45s apart (anonymous free-tier limit), with a small in-memory
+// cache so identical prompts never regenerate.
+const FREE_IMAGE_SPACING_MS = 45_000;
+let freeImageQueue: Promise<unknown> = Promise.resolve();
+let lastFreeImageStartAt = 0;
+const freeImageCache = new Map<string, string>();
 
-// Gemini first (quality/consistency, user's key); on quota/auth/model
-// failure — or no key at all — automatically fall back to the free
-// no-key provider so slides still get true 3D-animation-style images.
 export async function generateSceneImage(
   prompt: string,
   aspectRatio: string,
   options: SceneImageOptions = {}
 ): Promise<string> {
   const seed = Math.abs(options.seed ?? 42) % 1000000;
-  const apiKey = getStoredGeminiApiKey();
-  if (apiKey) {
-    try {
-      return await generateViaGemini(prompt, aspectRatio, apiKey);
-    } catch {
-      options.onFallbackStatus?.(
-        'Quota Gemini ពេញ — កំពុងបង្កើតរូប 3D Animation ដោយឥតគិតថ្លៃ…'
-      );
+  const cacheKey = `${aspectRatio}|${seed}|${prompt}`;
+  const cached = freeImageCache.get(cacheKey);
+  if (cached) return cached;
+
+  const run = async (): Promise<string> => {
+    const waitMs = lastFreeImageStartAt + FREE_IMAGE_SPACING_MS - Date.now();
+    if (lastFreeImageStartAt > 0 && waitMs > 0) {
+      let remaining = Math.ceil(waitMs / 1000);
+      while (remaining > 0) {
+        options.onStatus?.(`រូប 3D ឥតគិតថ្លៃ៖ រង់ចាំ ${remaining} វិនាទី…`);
+        await sleep(Math.min(1000, remaining * 1000));
+        remaining -= 1;
+      }
     }
-  }
-  return generateViaPollinations(prompt, aspectRatio, seed, options.onFallbackStatus);
+    lastFreeImageStartAt = Date.now();
+    const url = await generateViaPollinations(prompt, aspectRatio, seed, options.onStatus);
+    if (freeImageCache.size >= 40) {
+      const oldestKey = freeImageCache.keys().next().value;
+      if (oldestKey) freeImageCache.delete(oldestKey);
+    }
+    freeImageCache.set(cacheKey, url);
+    return url;
+  };
+
+  const result = freeImageQueue.then(run, run);
+  freeImageQueue = result.catch(() => undefined);
+  return result;
 }
