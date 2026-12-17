@@ -1315,66 +1315,35 @@ export function reconcileSlidesWithCharacterReferences(
     if (c.id) catalog.set(c.id, c);
   });
 
-  const findByHint = (
-    id?: string,
-    name?: string,
-    archetype?: CharacterArchetype
-  ): CharacterProfile | undefined => {
-    if (id && catalog.has(id)) return catalog.get(id);
-    const n = (name || '').toLowerCase();
-    if (
-      n.includes('តា') ||
-      n.includes('grandpa') ||
-      n.includes('owner') ||
-      n.includes('គ្រូ') ||
-      n.includes('teacher') ||
-      n.includes('លោកតា') ||
-      archetype === 'male_old' ||
-      archetype === 'male_young'
-    ) {
+  const findByHint = (id?: string, name?: string): CharacterProfile | undefined => {
+    // An explicit ID is authoritative. Unknown IDs must not be replaced by an unrelated
+    // locked hotel character; custom characters remain owned by their ProductionBible.
+    if (id) return catalog.get(id);
+
+    const n = (name || '').trim().toLowerCase();
+    if (!n) return undefined;
+
+    // Only recognizable hotel-cast names map to the locked reference cast.
+    if (n.includes('តា សណ្ឋាគារ') || n.includes('ម្ចាស់សណ្ឋាគារ') || n.includes('hotel grandpa') || n === 'grandpa') {
       return catalog.get('CHAR_01_HOTEL_GRANDPA');
     }
-    if (
-      n.includes('វិសាល') ||
-      n.includes('visal') ||
-      n.includes('សិស្ស') ||
-      n.includes('student') ||
-      n.includes('boy') ||
-      n.includes('child') ||
-      archetype === 'child'
-    ) {
+    if (n.includes('វិសាល') || n === 'visal') {
       return catalog.get('CHAR_02_VISAL');
     }
-    if (
-      n.includes('អ្នកបម្រើ') ||
-      n.includes('maid') ||
-      n.includes('ស្ត្រី') ||
-      n.includes('woman') ||
-      n.includes('mom') ||
-      archetype === 'female_young' ||
-      archetype === 'female_old'
-    ) {
+    if (n.includes('អ្នកបម្រើសណ្ឋាគារ') || n.includes('hotel maid')) {
       return catalog.get('CHAR_03_HOTEL_MAID');
     }
-    if (
-      n.includes('ខ្មោច') ||
-      n.includes('វិញ្ញាណ') ||
-      n.includes('ghost') ||
-      n.includes('spirit') ||
-      archetype === 'ghost_female' ||
-      archetype === 'monster_giant'
-    ) {
+    if (n.includes('ខ្មោចស្រី') || n.includes('វិញ្ញាណបន្ទប់លេខ ៧') || n === 'female ghost') {
       return catalog.get('CHAR_04_FEMALE_GHOST');
     }
-    return catalog.get('CHAR_01_HOTEL_GRANDPA');
+    return undefined;
   };
 
   return slides.map((slide) => {
     const next: SlideItem = { ...slide };
     const pMatch = findByHint(
       slide.characterId || slide.characterAppearance?.id,
-      slide.characterName || slide.characterAppearance?.name,
-      slide.characterArchetype
+      slide.characterName || slide.characterAppearance?.name
     );
     if (pMatch) {
       next.characterId = pMatch.id;
@@ -1385,8 +1354,7 @@ export function reconcileSlidesWithCharacterReferences(
 
     const sMatch = findByHint(
       slide.secondaryCharacterId || slide.secondaryAppearance?.id,
-      slide.secondaryAppearance?.name,
-      slide.secondaryArchetype !== 'none' ? slide.secondaryArchetype : undefined
+      slide.secondaryAppearance?.name
     );
     if (sMatch && slide.secondaryArchetype && slide.secondaryArchetype !== 'none') {
       next.secondaryCharacterId = sMatch.id;
@@ -1396,8 +1364,7 @@ export function reconcileSlidesWithCharacterReferences(
 
     const tMatch = findByHint(
       slide.tertiaryCharacterId || slide.tertiaryAppearance?.id,
-      slide.tertiaryAppearance?.name,
-      slide.tertiaryArchetype !== 'none' ? slide.tertiaryArchetype : undefined
+      slide.tertiaryAppearance?.name
     );
     if (tMatch && slide.tertiaryArchetype && slide.tertiaryArchetype !== 'none') {
       next.tertiaryCharacterId = tMatch.id;
