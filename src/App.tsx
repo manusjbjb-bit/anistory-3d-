@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Captions,
   Clapperboard,
   Download,
   FileText,
   Film,
+  FolderOpen,
   Loader2,
   Maximize2,
   Mic,
@@ -64,6 +66,16 @@ import {
   visualQcAuto,
 } from './utils/browserAi';
 import {
+  dedupeLocations,
+  deleteNamedProject,
+  listNamedProjects,
+  loadNamedProject,
+  normalizeSlideSpeakers,
+  repairSlidesAfterCharacterDelete,
+  saveNamedProject,
+  type NamedProjectMeta,
+} from './utils/auditFixes';
+import {
   buildSlideImagePrompt,
   cancelPendingSceneImages,
   generateSceneImage,
@@ -75,6 +87,26 @@ import {
 const STORAGE_SLIDES_KEY = 'room7_video_slides_v2';
 const STORAGE_SETTINGS_KEY = 'room7_video_settings_v1';
 const STORAGE_BIBLE_KEY = 'room7_production_bible_v2';
+const STORAGE_IMAGE_FAILED_KEY = 'khmer3d_image_failed_v1';
+
+/** Named voice choice -> archetype whose gateway profile IS that Edge
+ * voice (Piseth profiles vs Sreymom profiles in browserAi), preserving
+ * age band so rate/pitch stay character-appropriate. */
+function applyVoiceChoice(
+  archetype: CharacterArchetype,
+  choice: ProjectSettings['voiceChoice']
+): CharacterArchetype {
+  if (!choice || choice === 'auto') return archetype;
+  const female: CharacterArchetype[] = ['female_young','female_old','queen','ghost_female','child'];
+  if (choice === 'km-KH-PisethNeural') {
+    if (archetype === 'female_old') return 'male_old';
+    if (female.includes(archetype)) return 'male_young';
+    return archetype;
+  }
+  if (archetype === 'male_old') return 'female_old';
+  if (!female.includes(archetype)) return 'female_young';
+  return archetype;
+}
 
 /** True only for the untouched bundled demo project (same slide ids/texts
  * as the seed and no generated/uploaded image yet). A fresh visitor must
@@ -170,6 +202,21 @@ export default function App() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [showScriptModal, setShowScriptModal] = useState(false);
   const [showProductionModal, setShowProductionModal] = useState(false);
+  const [productionInitialTab, setProductionInitialTab] = useState<'scenes' | 'characters' | 'locations' | 'qc'>('scenes');
+  const [highlightCharacterId, setHighlightCharacterId] = useState<string | null>(null);
+  const [showProjectsModal, setShowProjectsModal] = useState(false);
+  const [savedProjects, setSavedProjects] = useState<NamedProjectMeta[]>(() => listNamedProjects(localStorage));
+  const [imageRetryNeeded, setImageRetryNeeded] = useState<string | null>(() => {
+    try {
+      const failed = localStorage.getItem(STORAGE_IMAGE_FAILED_KEY);
+      if (failed && failed === slides.map((s) => s.id).join(',')) {
+        return 'រូបខ្លះបង្កើតមិនបានលើកមុន ឬម៉ាស៊ីនរូបរវល់ — ចុច «សាកម្តងទៀត» ដើម្បីបន្ត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)';
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
+  const [regeneratingImageSlideId, setRegeneratingImageSlideId] = useState<string | null>(null);
+  const portraitKeyRef = useRef<Record<string, string>>({});
   const [productionBible, setProductionBible] = useState<ProductionBible | null>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_BIBLE_KEY);
@@ -219,9 +266,17 @@ export default function App() {
   // Free-image auto-generation is armed by a user action (Auto Generate /
   // regenerate) or by reopening the user's own saved project — never by
   // merely loading the bundled demo seed.
-  const [autoImageArmed, setAutoImageArmed] = useState<boolean>(
-    () => !isDefaultSeedSlides(slides)
-  );
+  const [autoImageArmed, setAutoImageArmed] = useState<boolean>(() => {
+    if (isDefaultSeedSlides(slides)) return false;
+    // Sticky failure (audit item 12): if the last run failed/quota-blocked
+    // for this exact slide set, reopening must not silently burn quota —
+    // user taps «សាកម្តងទៀត» to resume.
+    try {
+      const failed = localStorage.getItem(STORAGE_IMAGE_FAILED_KEY);
+      if (failed && failed === slides.map((s) => s.id).join(',')) return false;
+    } catch { /* ignore */ }
+    return true;
+  });
   const [autoImageRetryTick, setAutoImageRetryTick] = useState(0);
   const autoImageRunningRef = useRef(false);
   const autoImageSessionRef = useRef<Set<string>>(new Set());
@@ -311,9 +366,10 @@ export default function App() {
       deriveProductionBibleFromSlides(slides, settings.title, settings.storyGenre);
     const nextPortraits: Record<string, string> = {};
     for (const ch of activeBible.characters) {
-      if (!characterPortraits[ch.id]) {
+      const pKey = `${ch.archetype}|${ch.age}|${ch.gender}|${ch.clothing}|${ch.appearance?.primaryColor || ''}|${ch.appearance?.costume || ''}`;
+      if (!characterPortraits[ch.id] || portraitKeyRef.current[ch.id] !== pKey) {
         const imgUrl = renderer.renderCharacterPortrait(ch.archetype, ch.appearance, 320);
-        if (imgUrl) nextPortraits[ch.id] = imgUrl;
+        if (imgUrl) { nextPortraits[ch.id] = imgUrl; portraitKeyRef.current[ch.id] = pKey; }
       }
     }
     if (Object.keys(nextPortraits).length > 0) {
@@ -362,6 +418,20 @@ export default function App() {
     }
     return [...seen.values()];
   }, [productionBible, slides]);
+
+  // One-time repair of already-saved projects (audit): narration slides
+  // must not keep a character speaker (e.g. grandmother on Dara's rain
+  // slide), and duplicated locations collapse to the used places.
+  const repairedSavedRef = useRef(false);
+  useEffect(() => {
+    if (repairedSavedRef.current) return;
+    repairedSavedRef.current = true;
+    setSlides((prev) => normalizeSlideSpeakers(prev, productionBible?.characters || []));
+    setProductionBible((prev) =>
+      prev ? { ...prev, locations: dedupeLocations(prev.locations || [], slides).locations } : prev
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync audio volumes
   useEffect(() => {
@@ -469,7 +539,7 @@ export default function App() {
           setAutoImageStatus(
             hasGeminiKey
               ? `Gemini កំពុងបង្កើតរូបដូចមនុស្ស ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · រូប និង Background ប្ដូរតាម Script`
-              : `កំពុងបង្កើតរូប Free ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
+              : `កំពុងបង្កើតរូបឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
           );
           try {
             const prompt = buildSlideImagePrompt(
@@ -530,18 +600,39 @@ export default function App() {
       } finally {
         autoImageRunningRef.current = false;
         if (epoch === autoImageEpochRef.current) {
+          if (failures > 0 || lastGeminiError) {
+            try {
+              localStorage.setItem(
+                STORAGE_IMAGE_FAILED_KEY,
+                slides.map((s) => s.id).join(',')
+              );
+            } catch { /* ignore */ }
+            if (failures > 0 || lastGeminiError) {
+              setImageRetryNeeded(
+                'បង្កើតរូបខ្លះមិនបាន ឬម៉ាស៊ីនរូបរវល់ — ចុច «សាកម្តងទៀត» ដើម្បីបន្ត (មិនដំណើរការស្វ័យប្រវត្តិពេលបើកឡើងវិញទេ)'
+              );
+            }
+          } else {
+            try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
+            setImageRetryNeeded(null);
+          }
           if (failures > 0) {
             if (autoImageRetryTimerRef.current) {
               window.clearTimeout(autoImageRetryTimerRef.current);
             }
-            autoImageRetryTimerRef.current = window.setTimeout(() => {
-              autoImageRetryTimerRef.current = null;
-              setAutoImageRetryTick((t) => t + 1);
-            }, 90_000);
+            // One delayed retry pass only; after that the sticky
+            // «សាកម្តងទៀត» button owns resuming (no infinite loop).
+            if (!autoImageSessionRef.current.has('__retry_pass_done__')) {
+              autoImageSessionRef.current.add('__retry_pass_done__');
+              autoImageRetryTimerRef.current = window.setTimeout(() => {
+                autoImageRetryTimerRef.current = null;
+                setAutoImageRetryTick((t) => t + 1);
+              }, 90_000);
+            }
           } else if (lastGeminiError) {
             // Keep the Gemini failure visible after Free fallback finishes
             // (2026-12-18: silent fallback hid a free-tier quota=0).
-            setAutoImageStatus(`⚠️ ${lastGeminiError} — ឈុតខ្លះប្រើរូប Free ជំនួស (មើលសញ្ញា Free លើស្លាយ)`);
+            setAutoImageStatus(`⚠️ ${lastGeminiError} — ឈុតខ្លះប្រើរូបឥតគិតថ្លៃជំនួស (មើលសញ្ញា «ឥតគិតថ្លៃ» លើស្លាយ)`);
             window.setTimeout(() => setAutoImageRetryTick((t) => t + 1), 500);
           } else {
             setAutoImageStatus(null);
@@ -994,6 +1085,7 @@ export default function App() {
   };
 
   const handleResetStory = () => {
+    if (!window.confirm('កំណត់ឡើងវិញនឹងលុបគម្រោងបច្ចុប្បន្ន ហើយត្រឡប់ទៅរឿងគំរូ «បន្ទប់លេខ ៧»។ បន្តឬ?')) return;
     stopPlayback();
     character3DRef.current?.clearRigCache();
     setSlides(INITIAL_STORY_SLIDES);
@@ -1043,6 +1135,137 @@ export default function App() {
   const handleRemoveCustomAudio = () => {
     audioEngineRef.current?.clearCustomAudio();
     setCustomAudioName(null);
+  };
+
+  const refreshProjects = () => setSavedProjects(listNamedProjects(localStorage));
+  const handleSaveProject = () => {
+    const name = window.prompt('ឈ្មោះគម្រោង៖', settings.title || 'គម្រោងថ្មី');
+    if (!name?.trim()) return;
+    try {
+      saveNamedProject(localStorage, name.trim(), { slides, settings, bible: productionBible });
+      refreshProjects();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'រក្សាទុកគម្រោងមិនបាន។');
+    }
+  };
+  const handleOpenProject = (meta: NamedProjectMeta) => {
+    const proj = loadNamedProject(localStorage, meta.name) as
+      | { slides?: SlideItem[]; settings?: ProjectSettings; bible?: ProductionBible | null }
+      | null;
+    if (!proj?.slides?.length) { window.alert('បើកគម្រោងនេះមិនបានទេ។'); return; }
+    stopPlayback();
+    autoImageEpochRef.current += 1;
+    cancelPendingSceneImages();
+    autoImageSessionRef.current.clear();
+    const bible = proj.bible
+      ? { ...proj.bible, locations: dedupeLocations(proj.bible.locations || [], proj.slides).locations }
+      : null;
+    setSlides(normalizeSlideSpeakers(proj.slides, bible?.characters || []));
+    setSettings({ ...DEFAULT_PROJECT_SETTINGS, ...(proj.settings || {}) });
+    setProductionBible(bible);
+    setCharacterPortraits({});
+    portraitKeyRef.current = {};
+    setVoicedSlideIds({});
+    setVisualQcMap({});
+    setImageRetryNeeded(null);
+    setAutoImageArmed(!isDefaultSeedSlides(proj.slides));
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setShowProjectsModal(false);
+  };
+  const handleDeleteProject = (meta: NamedProjectMeta) => {
+    if (!window.confirm(`លុបគម្រោង «${meta.name}» ឬ?`)) return;
+    deleteNamedProject(localStorage, meta.name);
+    refreshProjects();
+  };
+
+  /** Per-slide regenerate (audit item 9c): current mode, honest badge/error. */
+  const handleRegenerateSlideImage = async (index: number) => {
+    const sl = slides[index];
+    if (!sl || regeneratingImageSlideId) return;
+    if (sl.customImageStyle === 'user' && !window.confirm('ឈុតនេះជារូបដែលបងផ្ទុកឡើង — បង្កើតរូបថ្មីជំនួសឬ?')) return;
+    const epoch = autoImageEpochRef.current;
+    const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
+    const key = slideImagePromptKey(sl, index, settings.aspectRatio, productionBible, imageMode, slides.length);
+    setRegeneratingImageSlideId(sl.id);
+    setAutoImageArmed(true);
+    setImageRetryNeeded(null);
+    try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
+    setAutoImageStatus(hasGeminiKey ? 'Gemini កំពុងបង្កើតរូបឈុតនេះឡើងវិញ…' : 'កំពុងបង្កើតរូបឥតគិតថ្លៃឈុតនេះឡើងវិញ…');
+    try {
+      const prompt = buildSlideImagePrompt(sl, index, settings.aspectRatio, productionBible, imageMode, slides.length);
+      let seed = Date.now() % 100000;
+      for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
+      const result = await generateSceneImage(prompt, settings.aspectRatio, {
+        seed,
+        mode: imageMode,
+        onStatus: (msg) => { if (epoch === autoImageEpochRef.current) setAutoImageStatus(msg); },
+      });
+      if (epoch !== autoImageEpochRef.current) return;
+      setSlides((prev) => prev.map((cur) => cur.id === sl.id ? {
+        ...cur,
+        customImageUrl: result.url,
+        customImageStyle: result.provider === 'gemini' ? ('humanlike' as const) : ('cartoon3d' as const),
+        customImagePromptKey: key,
+        imageProvider: result.provider,
+        imageErrorNote: result.geminiError,
+      } : cur));
+      setAutoImageStatus(result.geminiError ? `⚠️ ${result.geminiError} — ឈុតនេះប្រើរូបឥតគិតថ្លៃជំនួស` : null);
+    } catch (err) {
+      if (!isImageQueueCancelled(err)) {
+        setAutoImageStatus(`បង្កើតរូបឈុត ${index + 1} ឡើងវិញមិនបាន៖ ${err instanceof Error ? err.message : 'មានបញ្ហា'}`);
+        setImageRetryNeeded('ចុច «សាកម្តងទៀត» ឬប៊ូតុងបង្កើតរូបឈុតនេះឡើងវិញ។');
+      }
+    } finally {
+      setRegeneratingImageSlideId(null);
+    }
+  };
+
+  /** Character CRUD from Production Studio writes the same bible; slide
+   * references to deleted characters are repaired, never left dangling. */
+  const handleUpdateBible = (next: ProductionBible) => {
+    const validIds = new Set(next.characters.map((c) => c.id));
+    const removedIds = (productionBible?.characters || [])
+      .map((c) => c.id)
+      .filter((id) => !validIds.has(id));
+    setProductionBible({ ...next, locations: dedupeLocations(next.locations || [], slides).locations });
+    setSlides((prev) => {
+      let repaired = prev;
+      for (const rid of removedIds) {
+        repaired = repairSlidesAfterCharacterDelete(repaired, rid, next.characters);
+      }
+      return repaired.map((sl) => {
+      const out = { ...sl };
+      const byId = (id?: string) => next.characters.find((c) => c.id === id);
+      if (out.speakerCharacterId && !validIds.has(out.speakerCharacterId)) {
+        out.speakerRole = 'narrator';
+        out.speakerCharacterId = undefined;
+      }
+      if (out.characterId && !validIds.has(out.characterId)) {
+        out.characterId = undefined;
+        out.characterAppearance = undefined;
+        out.characterName = 'អ្នកនិទានរឿង';
+        out.characterArchetype = 'narrator';
+      } else if (out.characterId) {
+        const prof = byId(out.characterId);
+        if (prof) { out.characterName = prof.name; out.characterArchetype = prof.archetype; out.characterAppearance = prof.appearance; }
+      }
+      if (out.secondaryCharacterId && !validIds.has(out.secondaryCharacterId)) {
+        out.secondaryCharacterId = undefined; out.secondaryAppearance = undefined; out.secondaryArchetype = 'none';
+      } else if (out.secondaryCharacterId) {
+        const prof = byId(out.secondaryCharacterId);
+        if (prof) { out.secondaryArchetype = prof.archetype; out.secondaryAppearance = prof.appearance; }
+      }
+      if (out.tertiaryCharacterId && !validIds.has(out.tertiaryCharacterId)) {
+        out.tertiaryCharacterId = undefined; out.tertiaryAppearance = undefined; out.tertiaryArchetype = 'none';
+      } else if (out.tertiaryCharacterId) {
+        const prof = byId(out.tertiaryCharacterId);
+        if (prof) { out.tertiaryArchetype = prof.archetype; out.tertiaryAppearance = prof.appearance; }
+      }
+        return out;
+      });
+    });
+    character3DRef.current?.clearRigCache();
   };
 
   const handleOpenExport = () => {
@@ -1194,7 +1417,7 @@ export default function App() {
           const slide = targetSlides[i];
           setVoiceQueueProgress({ current: i + 1, total: targetSlides.length });
 
-          const archetype = resolveSlideSpokenArchetype(slide, productionBible);
+          const archetype = applyVoiceChoice(resolveSlideSpokenArchetype(slide, productionBible), settings.voiceChoice);
           const spokenText = slide.subtext?.trim()
             ? `${slide.text.trim()}។ ${slide.subtext.trim()}`
             : slide.text.trim();
@@ -1301,15 +1524,21 @@ export default function App() {
     setAutoImageArmed(true);
     // A new imported story must never inherit the bundled hotel cast. Only reconcile
     // against a Production Bible explicitly returned for this story.
-    const targetBible = meta?.productionBible ?? null;
-    const reconciledSlides = reconcileSlidesWithCharacterReferences(newSlides, targetBible);
+    const rawBible = meta?.productionBible ?? null;
+    const targetBible = rawBible
+      ? { ...rawBible, locations: dedupeLocations(rawBible.locations || [], newSlides).locations }
+      : null;
+    const reconciledSlides = normalizeSlideSpeakers(
+      reconcileSlidesWithCharacterReferences(newSlides, targetBible),
+      targetBible?.characters || []
+    );
     setStoryNarrationDuration(null);
     setSlides(reconciledSlides);
     setVoicedSlideIds({});
     setCharacterPortraits({});
     setVisualQcMap({});
     setVisualQcError(null);
-    setProductionBible(meta?.productionBible ?? null);
+    setProductionBible(targetBible);
     setAssetVersion((v) => v + 1);
     currentTimeRef.current = 0;
     setCurrentTime(0);
@@ -1624,7 +1853,7 @@ export default function App() {
     setIsDailyQuotaError(false);
     setGeneratingSlideId(activeSlide.id);
     try {
-      const archetype = resolveSlideSpokenArchetype(activeSlide, productionBible);
+      const archetype = applyVoiceChoice(resolveSlideSpokenArchetype(activeSlide, productionBible), settings.voiceChoice);
       const spokenText = activeSlide.subtext?.trim()
         ? `${activeSlide.text.trim()}។ ${activeSlide.subtext.trim()}`
         : activeSlide.text.trim();
@@ -1703,7 +1932,7 @@ export default function App() {
             e.preventDefault();
             setCinemaMode(false);
           }}
-          className="font-display text-base lg:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+          className="font-display text-sm sm:text-base lg:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink min-w-0 truncate"
         >
           ស្ទូឌីយោវីដេអូខ្មែរ
         </a>
@@ -1717,7 +1946,7 @@ export default function App() {
               : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
           }`}
         >
-          {hasGeminiKey ? 'Gemini · រូបដូចមនុស្ស' : 'Free · មិនប្រើ key'}
+          {hasGeminiKey ? 'Gemini · រូបដូចមនុស្ស' : 'ឥតគិតថ្លៃ · មិនប្រើ key'}
         </button>
 
         {/* Zone 2: Concise single-line navigation links (Desktop) */}
@@ -1758,11 +1987,13 @@ export default function App() {
             type="button"
             onClick={() => {
               stopPlayback();
+              setProductionInitialTab('scenes');
+              setHighlightCharacterId(null);
               setShowProductionModal(true);
             }}
             className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            ប្លង់ផលិតកម្ម & QC
+            ប្លង់ផលិតកម្ម & ពិនិត្យគុណភាព
           </button>
           <button
             type="button"
@@ -1774,7 +2005,16 @@ export default function App() {
         </nav>
 
         {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowProjectsModal(true)}
+            aria-label="គម្រោងដែលបានរក្សាទុក"
+            className="inline-flex items-center gap-1.5 px-2.5 min-h-[44px] lg:min-h-[38px] text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] rounded-lg whitespace-nowrap cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">គម្រោង</span>
+          </button>
           <button
             type="button"
             onClick={handleOpenExport}
@@ -1796,6 +2036,25 @@ export default function App() {
             className="shrink-0 px-1.5 py-0.5 rounded border border-amber-400/40 text-amber-200 cursor-pointer"
           >
             បិទ
+          </button>
+        </div>
+      )}
+
+      {imageRetryNeeded && (
+        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2 bg-amber-500/10 border-b border-amber-400/30 text-amber-200 text-xs shrink-0">
+          <span className="flex-1 min-w-[200px]">{imageRetryNeeded}</span>
+          <button
+            type="button"
+            onClick={() => {
+              try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
+              autoImageSessionRef.current.clear();
+              setImageRetryNeeded(null);
+              setAutoImageArmed(true);
+              setAutoImageRetryTick((x) => x + 1);
+            }}
+            className="px-3 min-h-[40px] rounded-md bg-amber-500/25 border border-amber-400/50 font-semibold cursor-pointer"
+          >
+            សាកម្តងទៀត
           </button>
         </div>
       )}
@@ -1834,12 +2093,12 @@ export default function App() {
 
             {/* Main-character quick reference bar (current project cast) */}
             {mainCharacters.length > 0 && (
-              <div className="w-full max-w-4xl flex items-center justify-between gap-2 mb-2 px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.08]">
-                <div className="flex items-center gap-1.5 text-xs text-amber-300 font-medium shrink-0">
+              <div className="w-full max-w-4xl flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2 px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.08]">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-amber-300 font-medium min-w-0">
                   <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                   <span>តួអង្គមេទាំង {khmerNumber(mainCharacters.length)}៖</span>
                   {productionBible?.characterCheckText && (
-                    <span className="text-emerald-300 font-normal hidden sm:inline">{productionBible.characterCheckText}</span>
+                    <span className="text-emerald-300 font-normal">{productionBible.characterCheckText}</span>
                   )}
                 </div>
                 <div className="flex items-center gap-2 overflow-x-auto py-0.5">
@@ -1849,6 +2108,8 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         stopPlayback();
+                        setProductionInitialTab('characters');
+                        setHighlightCharacterId(ch.id);
                         setShowProductionModal(true);
                       }}
                       className="flex items-center gap-1.5 px-2 py-1 rounded bg-black/50 hover:bg-black/80 border border-white/[0.1] text-xs text-zinc-200 transition-colors cursor-pointer shrink-0"
@@ -2114,18 +2375,15 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-1.5">
-                {/* Quick Production Bible & Automatic QC Modal Button */}
+                {/* Subtitle on/off */}
                 <button
                   type="button"
-                  onClick={() => {
-                    stopPlayback();
-                    setShowProductionModal(true);
-                  }}
-                  aria-label="បើកប្លង់ផលិតកម្ម 3D និង QC"
-                  className="inline-flex items-center gap-1.5 px-2.5 min-h-[38px] sm:min-h-[34px] text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => handleUpdateSettings({ showSubtitles: settings.showSubtitles === false })}
+                  aria-label={settings.showSubtitles === false ? 'បើកអក្សររត់' : 'បិទអក្សររត់'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[36px] text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${settings.showSubtitles === false ? 'bg-white/[0.04] border-white/[0.1] text-zinc-400' : 'bg-rose-600/20 border-rose-500/50 text-rose-200'}`}
                 >
-                  <Clapperboard className="w-3.5 h-3.5 text-rose-400" />
-                  <span>ប្លង់ & QC</span>
+                  <Captions className="w-3.5 h-3.5" />
+                  <span>អក្សររត់{settings.showSubtitles === false ? '៖ បិទ' : '៖ បើក'}</span>
                 </button>
 
                 {/* Visual mode: AI-generated 3D animation stills vs procedural 3D world */}
@@ -2152,7 +2410,7 @@ export default function App() {
                     {(settings.visualMode || 'ai3d') === 'ai3d'
                       ? hasGeminiKey
                         ? 'រូបដូចមនុស្ស'
-                        : 'រូប AI Free'
+                        : 'រូប AI ឥតគិតថ្លៃ'
                       : 'តួអង្គ 3D'}
                   </span>
                 </button>
@@ -2224,7 +2482,6 @@ export default function App() {
                 activeSlideIndex={activeSlideIndex}
                 voicedSlideIds={voicedSlideIds}
                 onSelectSlide={(idx) => jumpToSlide(idx, false)}
-                onOpenScriptEditor={() => setShowScriptModal(true)}
                 onAddSlide={handleAddSlide}
                 onSplitSlide={handleSplitSlide}
                 onDuplicateSlide={handleDuplicateSlide}
@@ -2270,6 +2527,12 @@ export default function App() {
               onClearSlideVoice={handleClearActiveSlideVoice}
               onUploadCustomAudio={handleUploadCustomAudio}
               onRemoveCustomAudio={handleRemoveCustomAudio}
+              characters={productionBible?.characters || []}
+              onRegenerateSlideImage={() => void handleRegenerateSlideImage(activeSlideIndex)}
+              isRegeneratingImage={regeneratingImageSlideId === activeSlide.id}
+              imageProviderLabel={activeSlide.imageProvider === 'gemini' ? 'Gemini' : activeSlide.imageProvider === 'pollinations' ? 'ឥតគិតថ្លៃ' : undefined}
+              voiceChoice={settings.voiceChoice || 'auto'}
+              onVoiceChoiceChange={(v) => handleUpdateSettings({ voiceChoice: v as ProjectSettings['voiceChoice'] })}
             />
           </div>
         )}
@@ -2333,6 +2596,33 @@ export default function App() {
         </div>
       </nav>
 
+      {showProjectsModal && (
+        <div role="dialog" aria-modal="true" aria-label="គម្រោងដែលបានរក្សាទុក" className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4">
+          <div className="w-full max-w-lg max-h-[88dvh] flex flex-col bg-[#111116] border border-white/[0.1] rounded-t-2xl sm:rounded-xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.08]">
+              <h2 className="text-sm font-semibold text-white">គម្រោងរបស់ខ្ញុំ</h2>
+              <button type="button" onClick={() => setShowProjectsModal(false)} aria-label="បិទ" className="min-h-[40px] min-w-[40px] text-zinc-300 cursor-pointer">✕</button>
+            </div>
+            <div className="px-4 py-3 space-y-3 overflow-y-auto">
+              <p className="text-xs text-zinc-400 leading-relaxed">គម្រោងបច្ចុប្បន្នត្រូវបានរក្សាទុកស្វ័យប្រវត្តិក្នុង Browser នេះ។ ចុច «រក្សាទុកគម្រោងនេះ» ដើម្បីទុកច្បាប់ចម្លងមានឈ្មោះ។</p>
+              <button type="button" onClick={handleSaveProject} className="w-full min-h-[44px] rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer">រក្សាទុកគម្រោងនេះ</button>
+              {savedProjects.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-4 text-center">មិនទាន់មានគម្រោងដែលបានរក្សាទុកទេ។</p>
+              ) : savedProjects.map((proj) => (
+                <div key={proj.name} className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2.5">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-zinc-100 truncate">{proj.name}</div>
+                    <div className="text-[11px] text-zinc-500">{proj.slideCount} ស្លាយ · {new Date(proj.savedAt).toLocaleString('km-KH')}</div>
+                  </div>
+                  <button type="button" onClick={() => handleOpenProject(proj)} className="px-3 min-h-[40px] rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium cursor-pointer">បើក</button>
+                  <button type="button" onClick={() => handleDeleteProject(proj)} className="px-3 min-h-[40px] rounded-md bg-rose-500/15 text-rose-300 text-xs font-medium cursor-pointer">លុប</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modals */}
       {audioEngineRef.current && (
         <ExportVideoModal
@@ -2350,6 +2640,7 @@ export default function App() {
         isOpen={showScriptModal}
         onClose={() => setShowScriptModal(false)}
         currentSlides={slides}
+        currentGenre={settings.storyGenre}
         onImportSlides={handleImportSlides}
       />
 
@@ -2376,6 +2667,9 @@ export default function App() {
         onRunVisualQcAll={handleRunVisualQcAll}
         onGenerateAllVoices={handleGenerateFullStoryVoice}
         onApplyCharacterReferences={handleApplyCharacterReferences}
+        initialTab={productionInitialTab}
+        highlightCharacterId={highlightCharacterId}
+        onUpdateBible={handleUpdateBible}
       />
     </div>
   );

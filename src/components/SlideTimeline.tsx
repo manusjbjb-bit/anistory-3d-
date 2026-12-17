@@ -4,7 +4,6 @@ import {
   ChevronRight,
   CloudLightning,
   Copy,
-  FileText,
   Film,
   LayoutGrid,
   Mic,
@@ -25,7 +24,6 @@ interface SlideTimelineProps {
   activeSlideIndex: number;
   voicedSlideIds: Record<string, number>;
   onSelectSlide: (index: number) => void;
-  onOpenScriptEditor: () => void;
   onAddSlide: () => void;
   onSplitSlide: () => void;
   onDuplicateSlide: () => void;
@@ -38,7 +36,6 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
   activeSlideIndex,
   voicedSlideIds,
   onSelectSlide,
-  onOpenScriptEditor,
   onAddSlide,
   onSplitSlide,
   onDuplicateSlide,
@@ -82,14 +79,6 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <button
-            type="button"
-            onClick={onOpenScriptEditor}
-            className="inline-flex items-center gap-1.5 px-3 min-h-[40px] sm:min-h-[32px] text-xs font-medium text-rose-200 bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5 text-rose-400" />
-            <span>សរសេរ Script រឿង</span>
-          </button>
 
           <button
             type="button"
@@ -224,10 +213,10 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
                   <div className="flex items-center gap-1.5 shrink-0">
                     {slide.imageProvider && slide.imageProvider !== 'user' && (
                       <span
-                        title={slide.imageErrorNote || (slide.imageProvider === 'gemini' ? 'រូប Gemini' : 'រូប Free')}
+                        title={slide.imageErrorNote || (slide.imageProvider === 'gemini' ? 'រូប Gemini' : 'រូបឥតគិតថ្លៃ')}
                         className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${slide.imageProvider === 'gemini' ? 'bg-sky-500/80 text-white' : 'bg-amber-500/85 text-black'}`}
                       >
-                        {slide.imageProvider === 'gemini' ? 'Gemini' : 'Free'}
+                        {slide.imageProvider === 'gemini' ? 'Gemini' : 'ឥតគិតថ្លៃ'}
                       </span>
                     )}
                     {Boolean(voicedSlideIds[slide.id]) && (
@@ -246,8 +235,10 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
                   {slide.text}
                 </p>
                 <p className="text-[11px] text-zinc-400 truncate">
-                  {slide.characterName ||
-                    CHARACTER_ARCHETYPES[slide.characterArchetype || 'narrator'].shortKm}
+                  {slide.speakerRole === 'narrator'
+                    ? 'អ្នកនិទានរឿង'
+                    : slide.characterName ||
+                      CHARACTER_ARCHETYPES[slide.characterArchetype || 'narrator'].shortKm}
                   {' · '}
                   <span className="text-zinc-500">
                     {ANIMATION_LABELS[slide.textAnimation]}

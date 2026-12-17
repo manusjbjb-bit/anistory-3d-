@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -14,13 +14,20 @@ import {
   Lock,
   MapPin,
   Mic,
+  Pencil,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import type {
+  CharacterArchetype,
+  CharacterProfile,
+  CostumeStyle,
+  LocationProfile,
   ProductionBible,
   SlideItem,
   StoryGenre,
@@ -41,6 +48,109 @@ const REF_PANEL_BG_POS: Record<number, string> = {
 };
 
 type StudioTab = 'characters' | 'locations' | 'shots' | 'qc';
+const SCENE_KHMER_LABELS: Record<string, string> = {
+  'market-street': 'ផ្សារ',
+  'khmer-village': 'ផ្ទះឈើក្នុងភូមិខ្មែរ',
+  'home-living': 'ផ្ទះ',
+  'classroom-library': 'សាលារៀន',
+  'angkor-temple': 'ប្រាសាទបុរាណខ្មែរ',
+  'royal-palace': 'ព្រះបរមរាជវាំង',
+  'magic-forest': 'ព្រៃវេទមន្ត',
+  'action-arena': 'ទីលានផ្សងព្រេង',
+  'temple-pagoda': 'វត្តអារាមខ្មែរ',
+  'river-pond': 'ស្ទឹង និងកំពង់ទឹក',
+  'mountain-forest': 'ព្រៃភ្នំ',
+  bedroom: 'បន្ទប់ដេក',
+  'kitchen-dining': 'ផ្ទះបាយ',
+  'office-work': 'ការិយាល័យ',
+  'city-street': 'ផ្លូវក្នុងទីក្រុង',
+  'park-garden': 'សួនច្បារ',
+  'hospital-room': 'មន្ទីរពេទ្យ',
+  'sunrise-countryside': 'វាលស្រែពេលព្រឹក',
+  'modern-city': 'ទីក្រុងទំនើប',
+  'cozy-cafe': 'ហាងកាហ្វេ',
+  'minimal-studio': 'ស្ទូឌីយោបទបង្ហាញ',
+  'ocean-sunset': 'មាត់សមុទ្រ',
+  'warm-aurora': 'ឆាកពន្លឺកក់ក្តៅ',
+  'clean-corporate': 'ឆាកអប់រំ',
+  'starry-sky': 'មេឃផ្កាយពេលរាត្រី',
+  'old-hotel': 'សណ្ឋាគារចាស់',
+  'lobby-midnight': 'បញ្ជរទទួលភ្ញៀវពេលយប់',
+  'door-room-7': 'ទ្វារបន្ទប់លេខ ៧',
+  'empty-room': 'បន្ទប់ចាស់',
+  'mirror-ghost': 'កញ្ចក់ក្នុងបន្ទប់ចាស់',
+  'mirror-morning': 'បន្ទប់ពេលព្រឹក',
+  'storm-night': 'យប់ភ្លៀងផ្គររន្ទះ',
+  'misty-forest': 'ព្រៃអ័ព្ទ',
+  'blood-eclipse': 'ព្រះច័ន្ទក្រហម',
+  'pitch-black': 'ភាពងងឹត',
+  'misty-forest-scene': 'ព្រៃអ័ព្ទ',
+  studio: 'ស្ទូឌីយោ',
+};
+
+const ARCHETYPE_OPTIONS: { value: CharacterArchetype; label: string; costume: CostumeStyle; body: string }[] = [
+  { value: 'male_young', label: 'ប្រុសវ័យក្មេង', costume: 'modern', body: 'រាងធម្មតា កម្ពស់មធ្យម' },
+  { value: 'female_young', label: 'ស្រីវ័យក្មេង', costume: 'modern', body: 'រាងធម្មតា កម្ពស់មធ្យម' },
+  { value: 'male_old', label: 'បុរសវ័យចំណាស់', costume: 'khmer-traditional', body: 'រាងចាស់បន្តិច ខ្នងកោងបន្តិច' },
+  { value: 'female_old', label: 'ស្ត្រីវ័យចំណាស់', costume: 'khmer-traditional', body: 'រាងចាស់បន្តិច ខ្នងកោងបន្តិច' },
+  { value: 'child', label: 'ក្មេង', costume: 'school', body: 'រាងតូច សមស្របនឹងអាយុក្មេង' },
+  { value: 'king', label: 'ស្តេច', costume: 'royal-khmer', body: 'រាងខ្ពស់ មានអំណាច' },
+  { value: 'queen', label: 'ព្រះមហាក្សត្រី', costume: 'royal-khmer', body: 'រាងស្រឡូន មានអំណាច' },
+  { value: 'narrator', label: 'អ្នកនិទានរឿង', costume: 'modern', body: 'រាងធម្មតា' },
+  { value: 'monster_giant', label: 'យក្ស', costume: 'fantasy-mage', body: 'រាងធំខ្ពស់' },
+  { value: 'ghost_female', label: 'ខ្មោចស្រី', costume: 'horror-ghost', body: 'រាងស្គម ស្លេក' },
+];
+
+const COSTUME_OPTIONS: { value: CostumeStyle; label: string }[] = [
+  { value: 'modern', label: 'សម្លៀកបំពាក់ទំនើប' },
+  { value: 'khmer-traditional', label: 'សម្លៀកបំពាក់ប្រពៃណីខ្មែរ' },
+  { value: 'royal-khmer', label: 'សម្លៀកបំពាក់រាជវាំងខ្មែរ' },
+  { value: 'school', label: 'ឯកសណ្ឋានសិស្ស' },
+  { value: 'hero-adventure', label: 'សម្លៀកបំពាក់វីរបុរសផ្សងព្រេង' },
+  { value: 'fantasy-mage', label: 'សម្លៀកបំពាក់វេទមន្ត' },
+  { value: 'horror-ghost', label: 'សម្លៀកបំពាក់ខ្មោច' },
+  { value: 'hotel-owner', label: 'សម្លៀកបំពាក់ម្ចាស់សណ្ឋាគារ' },
+  { value: 'hotel-boy', label: 'ឯកសណ្ឋានបុគ្គលិកសណ្ឋាគារប្រុស' },
+  { value: 'hotel-maid', label: 'ឯកសណ្ឋានបុគ្គលិកសណ្ឋាគារស្រី' },
+];
+
+const archetypeLabel = (a?: string) =>
+  ARCHETYPE_OPTIONS.find((o) => o.value === a)?.label || 'តួអង្គ';
+
+const hasKhmer = (t?: string | null) => Boolean(t && /[\u1780-\u17FF]/.test(t));
+const isRawId = (t?: string | null) =>
+  Boolean(
+    t &&
+      (/^(char|loc|story|CHAR|LOC)[_-]/i.test(t.trim()) ||
+        /^[a-z]+(?:-[a-z0-9]+){1,}$/.test(t.trim()) ||
+        /^#\d+\s+\S+$/.test(t.trim()))
+  );
+const normalizeKey = (t?: string | null) =>
+  (t || '').trim().toLowerCase().replace(/^#\d+\s*/, '').replace(/[\s_-]+/g, ' ');
+
+/** Khmer-first location name; never surfaces a raw scene/location id. */
+function locationDisplayName(loc: Pick<LocationProfile, 'name' | 'sceneId'>): string {
+  const rawName = (loc.name || '').trim().replace(/^#\d+\s*/, '');
+  if (hasKhmer(rawName) && !isRawId(rawName)) return rawName;
+  if (loc.sceneId && SCENE_KHMER_LABELS[loc.sceneId]) return SCENE_KHMER_LABELS[loc.sceneId];
+  if (rawName && !isRawId(rawName) && rawName !== loc.sceneId) return rawName;
+  return 'ទីតាំងក្នុងរឿង';
+}
+
+interface CharacterDraft {
+  name: string;
+  age: string;
+  gender: string;
+  archetype: CharacterArchetype;
+  costume: CostumeStyle;
+  faceDescription: string;
+  hairstyle: string;
+  clothing: string;
+  primaryColor: string;
+  accentColor: string;
+}
+
+
 
 interface ProductionStudioModalProps {
   isOpen: boolean;
@@ -63,6 +173,10 @@ interface ProductionStudioModalProps {
   onRunVisualQcAll: (autoFix: boolean) => Promise<void>;
   onGenerateAllVoices: () => void;
   onApplyCharacterReferences?: () => void;
+  /** Existing tab ids are 'shots' | 'characters' | 'locations' | 'qc'; 'scenes' is accepted as an alias for 'shots'. */
+  initialTab?: StudioTab | 'scenes';
+  highlightCharacterId?: string | null;
+  onUpdateBible?: (bible: ProductionBible) => void;
 }
 
 export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
@@ -86,11 +200,55 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
   onRunVisualQcAll,
   onGenerateAllVoices,
   onApplyCharacterReferences,
+  initialTab,
+  highlightCharacterId,
+  onUpdateBible,
 }) => {
   const [activeTab, setActiveTab] = useState<StudioTab>('shots');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selectedShotIdx, setSelectedShotIdx] = useState<number>(0);
   const [refsAppliedFlash, setRefsAppliedFlash] = useState(false);
+  const [editingCharacterId, setEditingCharacterId] = useState<string | 'new' | null>(null);
+  const [draft, setDraft] = useState<CharacterDraft | null>(null);
+  const [localHighlightId, setLocalHighlightId] = useState<string | null>(null);
+  const characterCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const characterFormRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  // On each open: honour initialTab (or jump to characters when highlighting one).
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      if (initialTab) setActiveTab(initialTab === 'scenes' ? 'shots' : initialTab);
+      else if (highlightCharacterId) setActiveTab('characters');
+      setLocalHighlightId(highlightCharacterId ?? null);
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen, initialTab, highlightCharacterId]);
+
+  // Keep highlight in sync if the parent changes it while the modal is open.
+  useEffect(() => {
+    if (isOpen && highlightCharacterId) setLocalHighlightId(highlightCharacterId);
+  }, [isOpen, highlightCharacterId]);
+
+  const effectiveHighlightId = localHighlightId ?? highlightCharacterId ?? null;
+
+  useEffect(() => {
+    if (editingCharacterId && draft) {
+      characterFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingCharacterId]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'characters' || !effectiveHighlightId) return;
+    const t = window.setTimeout(() => {
+      characterCardRefs.current[effectiveHighlightId]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [isOpen, activeTab, effectiveHighlightId]);
 
   const effectiveBible = useMemo(
     () => productionBible || deriveProductionBibleFromSlides(slides, title, genre),
@@ -112,6 +270,128 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
     () => slides.reduce((sum, s) => sum + s.duration, 0),
     [slides]
   );
+
+  const characterById = useMemo(
+    () => new Map(effectiveBible.characters.map((c) => [c.id, c])),
+    [effectiveBible.characters]
+  );
+
+  const resolveCharacterName = (
+    id?: string | null,
+    fallback?: string | null
+  ): string => {
+    if (id && characterById.get(id)) return characterById.get(id)!.name;
+    const fb = (fallback || '').trim();
+    if (fb && !isRawId(fb)) return fb;
+    return 'តួអង្គ';
+  };
+
+  const speakerNameForSlide = (slide: SlideItem): string => {
+    if (slide.speakerRole === 'narrator') return 'អ្នកនិទានរឿង (សំឡេងតែប៉ុណ្ណោះ)';
+    const speakerId =
+      slide.speakerCharacterId || slide.characterId || slide.characterAppearance?.id;
+    const isPrimarySpeaker = !slide.speakerCharacterId || speakerId === slide.characterId;
+    return resolveCharacterName(
+      speakerId,
+      isPrimarySpeaker
+        ? slide.characterName || slide.characterAppearance?.name
+        : slide.secondaryAppearance?.name || slide.tertiaryAppearance?.name
+    );
+  };
+
+  const visibleCharacterNames = (slide: SlideItem): string[] => {
+    const names: string[] = [];
+    const push = (id?: string, fallback?: string) => {
+      if (!id && !fallback) return;
+      const n = resolveCharacterName(id, fallback);
+      if (!names.includes(n)) names.push(n);
+    };
+    if (!(slide.characterArchetype === 'narrator' && !slide.showNarratorCharacter)) {
+      push(slide.characterId || slide.characterAppearance?.id, slide.characterName || slide.characterAppearance?.name);
+    }
+    push(slide.secondaryCharacterId || slide.secondaryAppearance?.id, slide.secondaryAppearance?.name);
+    push(slide.tertiaryCharacterId || slide.tertiaryAppearance?.id, slide.tertiaryAppearance?.name);
+    return names;
+  };
+
+  const locationNameForSlide = (slide: SlideItem, prodLocation?: string): string => {
+    const byId = slide.production?.locationId
+      ? effectiveBible.locations.find((l) => l.id === slide.production!.locationId)
+      : undefined;
+    if (byId) return locationDisplayName(byId);
+    const byScene = effectiveBible.locations.find((l) => l.sceneId === slide.sceneId);
+    if (byScene) return locationDisplayName(byScene);
+    if (SCENE_KHMER_LABELS[slide.sceneId]) return SCENE_KHMER_LABELS[slide.sceneId];
+    const prod = (prodLocation || slide.production?.location || '').trim().replace(/^#\d+\s*/, '');
+    if (prod && !isRawId(prod)) return prod;
+    return 'ទីតាំងក្នុងរឿង';
+  };
+
+  /** Replace raw ids / English UI terms in user-facing prose with Khmer names. */
+  const sanitizeVisibleText = (text?: string | null): string => {
+    if (!text) return '';
+    let out = text;
+    const replacements: [string, string][] = [
+      ...effectiveBible.characters.map((c) => [c.id, c.name] as [string, string]),
+      ...effectiveBible.locations.flatMap(
+        (l) =>
+          [
+            [l.id, locationDisplayName(l)],
+            [l.sceneId, locationDisplayName(l)],
+          ] as [string, string][]
+      ),
+      ...Object.entries(SCENE_KHMER_LABELS),
+    ]
+      .filter(([k]) => k && k.length > 2)
+      .sort((a, b) => b[0].length - a[0].length);
+    for (const [raw, label] of replacements) out = out.split(raw).join(label);
+    return out
+      .replace(/#\d+\s+(?=[\u1780-\u17FF])/g, '')
+      .replace(/\b(?:char|loc|story|CHAR|LOC)[_-][A-Za-z0-9_-]+\b/g, 'តួអង្គ')
+      .replace(/\bQC\b/g, 'ពិនិត្យគុណភាព')
+      .replace(/\bPrompts?\b/g, 'អត្ថបទបញ្ជារូប')
+      .replace(/\bFree\b/g, 'ឥតគិតថ្លៃ')
+      .replace(/\bCharacter ID\b/g, 'តួអង្គ')
+      .replace(/\bScene\b/g, 'ឈុត');
+  };
+
+  // Locations: dedupe by sceneId + normalized name, merging used scene numbers.
+  const dedupedLocations = useMemo(() => {
+    const map = new Map<
+      string,
+      { loc: LocationProfile; displayName: string; usedScenes: number[] }
+    >();
+    for (const loc of effectiveBible.locations) {
+      const displayName = locationDisplayName(loc);
+      const key = `${(loc.sceneId || '').trim().toLowerCase()}|${normalizeKey(displayName)}|${normalizeKey(loc.name)}`;
+      // Primary dedupe key required by spec; fall back to display-name key so
+      // '#1 market-street' and 'ផ្សារ' for the same scene collapse together.
+      const looseKey = `${(loc.sceneId || '').trim().toLowerCase()}|${normalizeKey(displayName)}`;
+      const existing = map.get(key) || map.get(looseKey);
+      const used = slides
+        .map((sl, idx) =>
+          sl.sceneId === loc.sceneId ||
+          sl.production?.locationId === loc.id ||
+          (sl.production?.location &&
+            normalizeKey(sl.production.location) === normalizeKey(loc.name))
+            ? idx + 1
+            : null
+        )
+        .filter((n): n is number => n !== null);
+      if (existing) {
+        existing.usedScenes = Array.from(new Set([...existing.usedScenes, ...used])).sort(
+          (a, b) => a - b
+        );
+        // Prefer the entry carrying a Khmer description/name.
+        if (!hasKhmer(existing.loc.description) && hasKhmer(loc.description)) existing.loc = loc;
+      } else {
+        const entry = { loc, displayName, usedScenes: used };
+        map.set(key, entry);
+        map.set(looseKey, entry);
+      }
+    }
+    return Array.from(new Set(map.values()));
+  }, [effectiveBible.locations, slides]);
 
   if (!isOpen) return null;
 
@@ -149,7 +429,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
         sceneNumber: idx + 1,
         duration: s.duration,
         sceneId: s.sceneId,
-        speaker: s.characterName || '',
+        speaker: speakerNameForSlide(s),
         fullDialogue: s.text,
         characterAction: s.characterAction,
         secondaryAction: s.secondaryAction,
@@ -166,6 +446,131 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
     );
   };
 
+
+  // ---- Manual character add / edit / delete (writes via onUpdateBible) ----
+  const startAddCharacter = () => {
+    setEditingCharacterId('new');
+    setDraft({
+      name: '',
+      age: '',
+      gender: 'ប្រុស',
+      archetype: 'male_young',
+      costume: 'modern',
+      faceDescription: '',
+      hairstyle: '',
+      clothing: '',
+      primaryColor: '#0f766e',
+      accentColor: '#f59e0b',
+    });
+  };
+
+  const startEditCharacter = (ch: CharacterProfile) => {
+    setEditingCharacterId(ch.id);
+    setDraft({
+      name: ch.name || '',
+      age: ch.age || '',
+      gender: ch.gender || 'ប្រុស',
+      archetype: ch.archetype || ch.appearance?.archetype || 'male_young',
+      costume: ch.appearance?.costume || 'modern',
+      faceDescription: ch.faceDescription || '',
+      hairstyle: ch.hairstyle || '',
+      clothing: ch.clothing || '',
+      primaryColor: /^#[0-9a-fA-F]{6}$/.test(ch.appearance?.primaryColor || '')
+        ? ch.appearance!.primaryColor
+        : '#0f766e',
+      accentColor: /^#[0-9a-fA-F]{6}$/.test(ch.appearance?.accentColor || '')
+        ? ch.appearance!.accentColor
+        : '#f59e0b',
+    });
+  };
+
+  const saveCharacterDraft = () => {
+    if (!draft || !onUpdateBible) return;
+    const name = draft.name.trim();
+    if (!name) {
+      window.alert('សូមបញ្ចូលឈ្មោះតួអង្គជាមុនសិន។');
+      return;
+    }
+    const arch = ARCHETYPE_OPTIONS.find((o) => o.value === draft.archetype);
+    const existing =
+      editingCharacterId && editingCharacterId !== 'new'
+        ? effectiveBible.characters.find((c) => c.id === editingCharacterId)
+        : undefined;
+    let id = existing?.id || `story_manual_${Date.now()}`;
+    if (!existing) {
+      let suffix = 1;
+      while (effectiveBible.characters.some((c) => c.id === id)) {
+        id = `story_manual_${Date.now()}_${suffix++}`;
+      }
+    }
+    const age = draft.age.trim() || 'មិនបានបញ្ជាក់អាយុ';
+    const clothing = draft.clothing.trim() || 'សម្លៀកបំពាក់ធម្មតា';
+    const profile: CharacterProfile = {
+      ...(existing || ({} as CharacterProfile)),
+      id,
+      name,
+      archetype: draft.archetype,
+      age,
+      gender: draft.gender.trim() || 'មិនបានបញ្ជាក់',
+      faceDescription: draft.faceDescription.trim() || 'ទម្រង់មុខធម្មតា',
+      hairstyle: draft.hairstyle.trim() || 'ម៉ូដសក់ធម្មតា',
+      clothing,
+      bodyProportions: existing?.bodyProportions || arch?.body || 'រាងធម្មតា',
+      skinTone: existing?.skinTone || 'ពណ៌ស្បែកធម្មជាតិ',
+      personality: existing?.personality || 'ធម្មជាតិ',
+      referencePrompt:
+        `3D cartoon character reference of ${name}, ${age}, ${draft.gender}, ` +
+        `${draft.faceDescription.trim() || 'natural face'}, ${draft.hairstyle.trim() || 'natural hairstyle'}, ` +
+        `wearing ${clothing}, consistent locked identity, same face hairstyle and clothing in every scene`,
+      appearance: {
+        ...(existing?.appearance || {}),
+        id: existing?.appearance?.id || id,
+        name,
+        archetype: draft.archetype,
+        costume: draft.costume,
+        primaryColor: draft.primaryColor || '#0f766e',
+        accentColor: draft.accentColor || '#f59e0b',
+        hairColor: existing?.appearance?.hairColor,
+      },
+      lockedIdentity: existing?.lockedIdentity ?? true,
+    };
+    const characters = existing
+      ? effectiveBible.characters.map((c) => (c.id === id ? profile : c))
+      : [...effectiveBible.characters, profile];
+    onUpdateBible({ ...effectiveBible, characters });
+    setEditingCharacterId(null);
+    setDraft(null);
+    setLocalHighlightId(id);
+    window.setTimeout(
+      () =>
+        characterCardRefs.current[id]?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+      120
+    );
+  };
+
+  const deleteCharacter = (ch: CharacterProfile) => {
+    if (!onUpdateBible) return;
+    if (
+      !window.confirm(
+        `លុបតួអង្គ «${ch.name}» មែនទេ?\nឈុតដែលធ្លាប់ប្រើតួនេះនឹងត្រូវកែដោយស្វ័យប្រវត្តិ។`
+      )
+    )
+      return;
+    onUpdateBible({
+      ...effectiveBible,
+      characters: effectiveBible.characters.filter((c) => c.id !== ch.id),
+    });
+    if (editingCharacterId === ch.id) {
+      setEditingCharacterId(null);
+      setDraft(null);
+    }
+    if (effectiveHighlightId === ch.id) setLocalHighlightId(null);
+  };
+
+  const fieldCls =
+    'w-full min-w-0 min-h-[40px] rounded-lg bg-white/[0.06] border border-white/[0.1] px-3 py-2 text-sm text-white outline-none focus:border-rose-400/60';
+  const fieldLabelCls = 'block text-[11px] font-medium text-zinc-400 mb-1';
+
   const safeShotIdx = Math.min(selectedShotIdx, Math.max(0, slides.length - 1));
   const activeShotSlide = slides[safeShotIdx];
   const activeShotProd = activeShotSlide
@@ -177,13 +582,13 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="ប្លង់ផលិតកម្មភាពយន្ត 3D និង QC"
+      aria-label="ប្លង់ផលិតកម្មភាពយន្ត 3D និងពិនិត្យគុណភាព"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-5"
     >
-      <div className="w-full max-w-6xl h-[92dvh] flex flex-col bg-[#0D0D12] border border-white/[0.1] rounded-xl overflow-hidden shadow-2xl">
+      <div className="w-full min-w-0 max-w-6xl h-[92dvh] flex flex-col bg-[#0D0D12] border border-white/[0.1] rounded-xl overflow-hidden shadow-2xl">
         {/* Clean Header */}
-        <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-white/[0.08] bg-[#101016] shrink-0">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/[0.08] bg-[#101016] shrink-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2.5">
               <Clapperboard className="w-4 h-4 text-rose-500 shrink-0" />
               <h2 className="text-sm sm:text-base font-semibold text-white truncate">
@@ -193,12 +598,12 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
             <div className="flex items-center gap-2 mt-0.5 text-xs text-zinc-400 font-mono-tabular">
               <span>{effectiveBible.characters.length} តួអង្គ</span>
               <span aria-hidden="true">·</span>
-              <span>{effectiveBible.locations.length} ទីតាំង</span>
+              <span>{dedupedLocations.length} ទីតាំង</span>
               <span aria-hidden="true">·</span>
               <span>{slides.length} ឈុត ({totalDuration.toFixed(1)}s)</span>
               <span aria-hidden="true">·</span>
               <span className={totalPassedShots === slides.length ? 'text-emerald-400' : 'text-amber-400'}>
-                QC ឆ្លងកាត់ {totalPassedShots}/{slides.length}
+                ពិនិត្យគុណភាពឆ្លងកាត់ {totalPassedShots}/{slides.length}
               </span>
             </div>
           </div>
@@ -207,7 +612,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
             <button
               type="button"
               onClick={handleDownloadMarkdown}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>ទាញយក .MD</span>
@@ -215,7 +620,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
             <button
               type="button"
               onClick={handleDownloadJson}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>JSON</span>
@@ -224,7 +629,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="បិទ"
-              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.08] cursor-pointer"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.08] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -232,14 +637,14 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
         </div>
 
         {/* Segmented Navigation Bar */}
-        <div className="px-5 py-2.5 border-b border-white/[0.07] bg-[#0B0B10] flex items-center justify-between gap-3 overflow-x-auto shrink-0">
-          <div className="flex items-center gap-1 p-1 bg-white/[0.04] rounded-lg">
+        <div className="px-3 sm:px-5 py-2.5 border-b border-white/[0.07] bg-[#0B0B10] overflow-x-auto shrink-0">
+          <div className="flex items-center gap-1 p-1 bg-white/[0.04] rounded-lg w-max max-w-none">
             {(
               [
-                { id: 'shots', label: `ប្លង់ឈុត & Prompts (${slides.length})`, icon: Film },
+                { id: 'shots', label: `ប្លង់ឈុត & អត្ថបទបញ្ជារូប (${slides.length})`, icon: Film },
                 { id: 'characters', label: `តួអង្គ & រូបយោង 3D (${effectiveBible.characters.length})`, icon: Users },
-                { id: 'locations', label: `ទីតាំង & បរិយាកាស (${effectiveBible.locations.length})`, icon: MapPin },
-                { id: 'qc', label: `ត្រួតពិនិត្យ QC (${totalPassedShots}/${slides.length})`, icon: ShieldCheck },
+                { id: 'locations', label: `ទីតាំង & បរិយាកាស (${dedupedLocations.length})`, icon: MapPin },
+                { id: 'qc', label: `ពិនិត្យគុណភាព (${totalPassedShots}/${slides.length})`, icon: ShieldCheck },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -249,7 +654,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-white/[0.14] text-white'
                       : 'text-zinc-400 hover:text-zinc-200'
@@ -267,24 +672,131 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
         <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
           {/* TAB 1: CHARACTER PROFILES & 3D REFERENCE SHEETS */}
           {activeTab === 'characters' && (
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
               {effectiveBible.characterCheckText && (
                 <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-2.5 text-xs text-emerald-200">
-                  {effectiveBible.characterCheckText}
+                  {sanitizeVisibleText(effectiveBible.characterCheckText)}
                 </div>
               )}
+
+              {/* Manual add / edit character */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-zinc-400">
+                  បន្ថែម កែ ឬលុបតួអង្គដោយដៃ — ការផ្លាស់ប្តូររក្សាទុកក្នុងបញ្ជីតួអង្គភ្លាមៗ។
+                </div>
+                <button
+                  type="button"
+                  disabled={!onUpdateBible}
+                  onClick={startAddCharacter}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-lg cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>បន្ថែមតួអង្គ</span>
+                </button>
+              </div>
+              {!onUpdateBible && (
+                <div className="text-[11px] text-amber-300">
+                  មុខងារកែតួអង្គមិនទាន់ភ្ជាប់ទេ — សូមបើកពីអេក្រង់មេម្តងទៀត។
+                </div>
+              )}
+              {draft && editingCharacterId && (
+                <div ref={characterFormRef} className="rounded-xl bg-[#13131A] border border-rose-400/30 p-4 space-y-3">
+                  <div className="text-sm font-semibold text-white">
+                    {editingCharacterId === 'new' ? 'បន្ថែមតួអង្គថ្មី' : `កែតួអង្គ៖ ${draft.name || 'តួអង្គ'}`}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-name">ឈ្មោះ *</label>
+                      <input id="prod-char-name" className={fieldCls} value={draft.name}
+                        onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="ឧ. ដារ៉ា" />
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-age">អាយុ</label>
+                      <input id="prod-char-age" className={fieldCls} value={draft.age}
+                        onChange={(e) => setDraft({ ...draft, age: e.target.value })} placeholder="ឧ. ៧០ ឆ្នាំ / ក្មេង ៨ ឆ្នាំ" />
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-gender">ភេទ</label>
+                      <select id="prod-char-gender" className={fieldCls} value={draft.gender}
+                        onChange={(e) => setDraft({ ...draft, gender: e.target.value })}>
+                        {Array.from(new Set(['ប្រុស', 'ស្រី', 'ផ្សេងទៀត', draft.gender].filter(Boolean))).map((g) => (
+                          <option key={g} value={g} className="bg-zinc-900">{g}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-archetype">ប្រភេទតួអង្គ</label>
+                      <select id="prod-char-archetype" className={fieldCls} value={draft.archetype}
+                        onChange={(e) => {
+                          const value = e.target.value as CharacterArchetype;
+                          const opt = ARCHETYPE_OPTIONS.find((o) => o.value === value);
+                          setDraft({ ...draft, archetype: value, costume: opt?.costume || draft.costume });
+                        }}>
+                        {ARCHETYPE_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value} className="bg-zinc-900">{o.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-face">ទម្រង់មុខ</label>
+                      <input id="prod-char-face" className={fieldCls} value={draft.faceDescription}
+                        onChange={(e) => setDraft({ ...draft, faceDescription: e.target.value })} placeholder="ឧ. មុខជ្រួញ សក់ស្កូវ ញញឹមស្លូត" />
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-hair">ម៉ូដសក់</label>
+                      <input id="prod-char-hair" className={fieldCls} value={draft.hairstyle}
+                        onChange={(e) => setDraft({ ...draft, hairstyle: e.target.value })} placeholder="ឧ. សក់ស្កូវខ្លី / សក់ខ្មៅវែងចង" />
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-clothing">សម្លៀកបំពាក់</label>
+                      <input id="prod-char-clothing" className={fieldCls} value={draft.clothing}
+                        onChange={(e) => setDraft({ ...draft, clothing: e.target.value })} placeholder="ឧ. អាវសំពត់ប្រពៃណីខ្មែរពណ៌ត្នោត" />
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-costume">ស្ទីលសម្លៀកបំពាក់ 3D</label>
+                      <select id="prod-char-costume" className={fieldCls} value={draft.costume}
+                        onChange={(e) => setDraft({ ...draft, costume: e.target.value as CostumeStyle })}>
+                        {COSTUME_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value} className="bg-zinc-900">{o.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-primary">ពណ៌ចម្បង</label>
+                      <input id="prod-char-primary" type="color" className={`${fieldCls} p-1`} value={draft.primaryColor}
+                        onChange={(e) => setDraft({ ...draft, primaryColor: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className={fieldLabelCls} htmlFor="prod-char-accent">ពណ៌បន្ទាប់បន្សំ</label>
+                      <input id="prod-char-accent" type="color" className={`${fieldCls} p-1`} value={draft.accentColor}
+                        onChange={(e) => setDraft({ ...draft, accentColor: e.target.value })} />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={saveCharacterDraft}
+                      className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg cursor-pointer">
+                      រក្សាទុកតួអង្គ
+                    </button>
+                    <button type="button" onClick={() => { setEditingCharacterId(null); setDraft(null); }}
+                      className="min-h-[40px] px-4 py-2 text-xs font-medium text-zinc-200 bg-white/[0.07] hover:bg-white/[0.13] rounded-lg cursor-pointer">
+                      បោះបង់
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {Boolean(effectiveBible.characterReferenceSheetUrl) && (
                 <div className="rounded-xl bg-[#13131A] border border-amber-500/25 overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-amber-500/[0.06]">
                     <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
                       <Lock className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        រូបយោងតួអង្គ 3D មេទាំង {effectiveBible.characters.length} (Locked Character Reference Sheet)
+                        រូបយោងតួអង្គ 3D មេទាំង {effectiveBible.characters.length}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] text-zinc-300">
-                        រក្សាមុខ សក់ សម្លៀកបំពាក់ និង Character ID ដូចគ្នាគ្រប់ Scene
+                        រក្សាមុខ សក់ និងសម្លៀកបំពាក់ឱ្យដូចគ្នាគ្រប់ឈុត — ពិនិត្យឈ្មោះ អាយុ និងសម្លៀកបំពាក់នៅក្រោមរូបនិមួយៗ
                       </span>
                       {onApplyCharacterReferences && (
                         <button
@@ -294,17 +806,17 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                             setRefsAppliedFlash(true);
                             setTimeout(() => setRefsAppliedFlash(false), 2400);
                           }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer"
                         >
                           {refsAppliedFlash ? (
                             <>
                               <Check className="w-3 h-3 text-emerald-300" />
-                              <span>បានអនុវត្តលើ 3D Rig & គ្រប់ Scene!</span>
+                              <span>បានអនុវត្តលើតួ 3D គ្រប់ឈុត!</span>
                             </>
                           ) : (
                             <>
                               <RefreshCw className="w-3 h-3" />
-                              <span>អនុវត្តរូបយោងលើ 3D Rig & គ្រប់ Scene</span>
+                              <span>អនុវត្តរូបយោងលើតួ 3D គ្រប់ឈុត</span>
                             </>
                           )}
                         </button>
@@ -314,7 +826,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                   <div className="bg-black">
                     <img
                       src={effectiveBible.characterReferenceSheetUrl}
-                      alt="Official 4-Character 3D Reference Sheet"
+                      alt="រូបយោងតួអង្គ 3D មេ"
                       onError={(e) => {
                         e.currentTarget.style.display = 'none';
                       }}
@@ -326,7 +838,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
 
               {effectiveBible.characters.length === 0 ? (
                 <div className="py-16 text-center text-sm text-zinc-400">
-                  មិនទាន់មានតួអង្គត្រូវបានកំណត់នៅឡើយទេ។ សូមប្រើ «សរសេរ Script» ដើម្បីបង្កើត Character Bible ស្វ័យប្រវត្តិ។
+                  មិនទាន់មានតួអង្គនៅឡើយទេ។ សូមចុច «បន្ថែមតួអង្គ» ខាងលើ ឬប្រើ «សរសេរ Script» ដើម្បីបង្កើតបញ្ជីតួអង្គស្វ័យប្រវត្តិ។
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -347,12 +859,19 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                     return (
                       <div
                         key={ch.id}
-                        className="p-4 rounded-xl bg-[#13131A] border border-white/[0.08] flex flex-col sm:flex-row gap-4"
+                        ref={(el) => {
+                          characterCardRefs.current[ch.id] = el;
+                        }}
+                        className={`p-4 rounded-xl bg-[#13131A] border flex flex-col sm:flex-row gap-4 min-w-0 ${
+                          effectiveHighlightId === ch.id
+                            ? 'border-rose-400/80 ring-2 ring-rose-500/40'
+                            : 'border-white/[0.08]'
+                        }`}
                       >
                         {/* Character Reference Panel + Live Rendered 3D Portrait */}
-                        <div className="flex sm:flex-col gap-2 shrink-0">
+                        <div className="flex flex-col gap-2 shrink-0 w-full sm:w-36 min-w-0">
                           {hasRefCrop && (
-                            <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-lg overflow-hidden border border-amber-400/40 bg-[#0B0B10] relative">
+                            <div className="w-full h-32 sm:h-32 rounded-lg overflow-hidden border border-amber-400/40 bg-[#0B0B10] relative">
                               <div
                                 aria-hidden="true"
                                 className="w-full h-full flex items-center justify-center text-3xl font-bold text-white"
@@ -363,20 +882,20 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 {ch.name.slice(0, 1)}
                               </div>
                               <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9px] font-medium text-amber-200">
-                                Reference
+                                រូបយោងមេ
                               </span>
                             </div>
                           )}
 
                           <div
-                            className={`${
-                              hasRefCrop ? 'w-28 h-28 sm:w-32 sm:h-28' : 'w-32 h-32 sm:w-36 sm:h-36'
+                            className={`w-full ${
+                              hasRefCrop ? 'h-32 sm:h-28' : 'h-40 sm:h-36'
                             } shrink-0 rounded-lg overflow-hidden border border-white/[0.1] bg-[#161A26] flex items-center justify-center relative`}
                           >
                             {portrait ? (
                               <img
                                 src={portrait}
-                                alt={`3D Reference ${ch.name}`}
+                                alt={`រូបយោង 3D របស់ ${ch.name} — ${ch.age} ${ch.gender} ${ch.clothing}`}
                                 referrerPolicy="no-referrer"
                                 onError={(e) => {
                                   e.currentTarget.style.display = 'none';
@@ -384,14 +903,25 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <div className="flex flex-col items-center justify-center text-center p-2 text-zinc-400">
-                                <Users className="w-6 h-6 mb-1 text-zinc-500" />
-                                <span className="text-[11px]">{ch.name}</span>
+                              <div
+                                aria-hidden="true"
+                                className="w-full h-full flex flex-col items-center justify-center text-center p-2 text-white"
+                                style={{ backgroundColor: ch.appearance?.primaryColor || '#334155' }}
+                              >
+                                <span className="text-4xl font-bold leading-none">{ch.name.slice(0, 1) || '?'}</span>
+                                <span className="text-[11px] mt-1.5">មិនទាន់មានរូបយោង</span>
                               </div>
                             )}
                             <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-medium text-zinc-200">
-                              3D Rig
+                              រូបយោង 3D
                             </span>
+                          </div>
+                          {/* Caption so a mismatched portrait is visible & correctable */}
+                          <div className="rounded-lg bg-white/[0.04] border border-white/[0.07] px-2.5 py-2 text-[11px] leading-relaxed text-zinc-300 break-words">
+                            <div className="font-semibold text-white">{ch.name}</div>
+                            <div>{ch.age} · {ch.gender}</div>
+                            <div>សម្លៀកបំពាក់៖ {ch.clothing}</div>
+                            <div className="text-zinc-500">បើរូបមិនត្រូវនឹងអាយុ/ភេទ/សម្លៀកបំពាក់នេះ សូមចុច «កែ» ហើយបង្កើតរូបឡើងវិញ។</div>
                           </div>
                         </div>
 
@@ -406,12 +936,22 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 {ch.name}
                               </h3>
                             </div>
-                            <span className="px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] font-mono text-amber-300 shrink-0">
-                              {ch.id}
+                            <span className="px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] text-amber-300 shrink-0">
+                              {archetypeLabel(ch.archetype)}
                             </span>
                           </div>
                           <div className="text-xs text-zinc-400">
                             {ch.age} · {ch.gender} · {ch.skinTone}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" disabled={!onUpdateBible} onClick={() => startEditCharacter(ch)}
+                              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-100 bg-white/[0.07] hover:bg-white/[0.13] disabled:opacity-50 rounded-lg cursor-pointer">
+                              <Pencil className="w-3.5 h-3.5" /><span>កែតួអង្គ</span>
+                            </button>
+                            <button type="button" disabled={!onUpdateBible} onClick={() => deleteCharacter(ch)}
+                              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-rose-200 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/30 disabled:opacity-50 rounded-lg cursor-pointer">
+                              <Trash2 className="w-3.5 h-3.5" /><span>លុបតួអង្គ</span>
+                            </button>
                           </div>
                           <dl className="grid grid-cols-1 gap-1 text-xs text-zinc-300">
                             <div>
@@ -435,7 +975,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           {/* Linked Scenes for this exact Character ID */}
                           <div className="pt-1.5 space-y-1">
                             <span className="text-[11px] font-medium text-zinc-400 block">
-                              ឈុតដែលបានភ្ជាប់ Character ID នេះ ({linkedSceneNumbers.length} ឈុត)៖
+                              ឈុតដែលតួនេះបង្ហាញ ({linkedSceneNumbers.length} ឈុត)៖
                             </span>
                             <div className="flex flex-wrap gap-1">
                               {linkedSceneNumbers.length > 0 ? (
@@ -447,9 +987,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                       onJumpToSlide(sceneNum - 1);
                                       onClose();
                                     }}
-                                    className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-rose-500/25 border border-white/[0.08] text-[10px] font-mono text-zinc-200 transition-colors cursor-pointer"
+                                    className="min-h-[40px] px-3 py-1 rounded bg-white/[0.06] hover:bg-rose-500/25 border border-white/[0.08] text-[11px] text-zinc-200 transition-colors cursor-pointer"
                                   >
-                                    Scene {String(sceneNum).padStart(2, '0')}
+                                    ឈុត {String(sceneNum).padStart(2, '0')}
                                   </button>
                                 ))
                               ) : (
@@ -461,12 +1001,12 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] font-medium text-zinc-400">
-                                3D Reference Sheet Prompt
+                                អត្ថបទបញ្ជារូបយោង 3D
                               </span>
                               <button
                                 type="button"
                                 onClick={() => copyText(promptKey, ch.referencePrompt)}
-                                className="inline-flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                className="min-h-[40px] inline-flex items-center gap-1 px-2 text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
                               >
                                 {copiedKey === promptKey ? (
                                   <>
@@ -476,12 +1016,12 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 ) : (
                                   <>
                                     <Copy className="w-3 h-3" />
-                                    <span>ចម្លង Prompt</span>
+                                    <span>ចម្លងអត្ថបទបញ្ជា</span>
                                   </>
                                 )}
                               </button>
                             </div>
-                            <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-3">
+                            <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-3 break-words">
                               {ch.referencePrompt}
                             </p>
                           </div>
@@ -496,45 +1036,55 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
 
           {/* TAB 2: LOCATIONS & CONTINUITY */}
           {activeTab === 'locations' && (
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {effectiveBible.locations.map((loc) => {
-                  const usedScenes = slides
-                    .map((s, idx) => (s.sceneId === loc.sceneId ? idx + 1 : null))
-                    .filter((n): n is number => n !== null);
-                  return (
-                    <div
-                      key={loc.id}
-                      className="p-4 rounded-xl bg-[#13131A] border border-white/[0.08] space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-white truncate">
-                          {loc.name}
-                        </h3>
-                        <span className="text-[11px] font-mono-tabular text-zinc-400 shrink-0">
-                          {loc.sceneId}
-                        </span>
-                      </div>
-                      <p className="text-xs text-zinc-300 leading-relaxed">
-                        {loc.description}
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-white/[0.06] text-xs">
-                        <div>
-                          <span className="text-zinc-500 block">ពន្លឺ និងស្រមោល (Lighting)</span>
-                          <span className="text-zinc-200">{loc.lighting}</span>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              {dedupedLocations.length === 0 ? (
+                <div className="py-16 text-center text-sm text-zinc-400">មិនទាន់មានទីតាំងនៅឡើយទេ។</div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {dedupedLocations.map(({ loc, displayName, usedScenes }) => {
+                    const originalName = (loc.name || '').trim().replace(/^#\d+\s*/, '');
+                    const showOriginal =
+                      originalName && originalName !== displayName && !isRawId(originalName);
+                    return (
+                      <div
+                        key={`${loc.sceneId}|${displayName}`}
+                        className="p-4 rounded-xl bg-[#13131A] border border-white/[0.08] space-y-2.5 min-w-0"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white break-words min-w-0">
+                            {displayName}
+                          </h3>
+                          <span className="text-[11px] text-zinc-400 shrink-0">
+                            ប្រើក្នុង {usedScenes.length} ឈុត
+                          </span>
                         </div>
-                        <div>
-                          <span className="text-zinc-500 block">បរិយាកាស (Atmosphere)</span>
-                          <span className="text-zinc-200">{loc.atmosphere}</span>
+                        {showOriginal && (
+                          <div className="text-[11px] text-zinc-500 break-words">{sanitizeVisibleText(originalName)}</div>
+                        )}
+                        <p className="text-xs text-zinc-300 leading-relaxed break-words">
+                          {sanitizeVisibleText(loc.description)}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-white/[0.06] text-xs">
+                          <div className="min-w-0">
+                            <span className="text-zinc-500 block">ពន្លឺ និងស្រមោល</span>
+                            <span className="text-zinc-200 break-words">{sanitizeVisibleText(loc.lighting)}</span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-zinc-500 block">បរិយាកាស</span>
+                            <span className="text-zinc-200 break-words">{sanitizeVisibleText(loc.atmosphere)}</span>
+                          </div>
+                        </div>
+                        <div className="text-[11px] text-zinc-400 pt-1">
+                          ប្រើក្នុងឈុត៖{' '}
+                          {usedScenes.length > 0
+                            ? usedScenes.map((n) => `ឈុត ${String(n).padStart(2, '0')}`).join(', ')
+                            : 'មិនទាន់ប្រើក្នុងឈុតណាមួយ'}
                         </div>
                       </div>
-                      <div className="text-[11px] text-zinc-400 font-mono-tabular pt-1">
-                        ប្រើក្នុងឈុត៖ {usedScenes.length > 0 ? usedScenes.map((n) => `#${n}`).join(', ') : '—'}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -552,7 +1102,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       key={s.id}
                       type="button"
                       onClick={() => setSelectedShotIdx(idx)}
-                      className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                      className={`w-full min-h-[40px] text-left px-4 py-3 transition-colors cursor-pointer ${
                         selected
                           ? 'bg-white/[0.09] text-white'
                           : 'text-zinc-300 hover:bg-white/[0.04]'
@@ -563,20 +1113,18 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           ឈុត {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className="font-mono-tabular text-[11px] text-zinc-400">
-                          {s.duration.toFixed(1)}s · QC {qc.passCount}/{qc.totalChecks}
+                          {s.duration.toFixed(1)}s · ពិនិត្យគុណភាព {qc.passCount}/{qc.totalChecks}
                         </span>
                       </div>
                       <div className="text-xs font-medium text-zinc-100 truncate mt-0.5">
-                        {prod.sceneTitle}
+                        {sanitizeVisibleText(prod.sceneTitle)}
                       </div>
                       <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                        {prod.location} · {s.characterName || '—'}
+                        {locationNameForSlide(s, prod.location)} · អ្នកនិយាយ៖ {speakerNameForSlide(s)}
                       </div>
-                      {(s.characterId || s.secondaryCharacterId || s.tertiaryCharacterId) && (
-                        <div className="text-[9px] font-mono text-amber-300/85 truncate mt-0.5">
-                          {[s.characterId, s.secondaryCharacterId, s.tertiaryCharacterId]
-                            .filter(Boolean)
-                            .join(' + ')}
+                      {visibleCharacterNames(s).length > 0 && (
+                        <div className="text-[11px] text-amber-300/85 truncate mt-0.5">
+                          តួក្នុងឈុត៖ {visibleCharacterNames(s).join(' + ')}
                         </div>
                       )}
                     </button>
@@ -586,54 +1134,40 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
 
               {/* Right 16-field detailed production sheet */}
               {activeShotSlide && activeShotProd && activeShotQc && (
-                <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 min-w-0">
                   <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/[0.08]">
                     <div className="min-w-0">
                       <div className="text-xs text-zinc-400 font-mono-tabular">
-                        Scene {String(activeShotProd.sceneNumber).padStart(2, '0')} · {activeShotSlide.duration.toFixed(1)}s · {activeShotProd.location}
+                        ឈុត {String(activeShotProd.sceneNumber).padStart(2, '0')} · {activeShotSlide.duration.toFixed(1)}s · {locationNameForSlide(activeShotSlide, activeShotProd.location)}
                       </div>
                       <h3 className="text-base font-semibold text-white mt-0.5">
-                        {activeShotProd.sceneTitle}
+                        {sanitizeVisibleText(activeShotProd.sceneTitle)}
                       </h3>
-                      {(activeShotSlide.characterId ||
-                        activeShotSlide.secondaryCharacterId ||
-                        activeShotSlide.tertiaryCharacterId ||
-                        activeShotSlide.speakerRole === 'narrator') && (
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                          {activeShotSlide.speakerRole === 'narrator' && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10px] font-medium text-sky-200">
-                              <Mic className="w-2.5 h-2.5" />
-                              Narrator Audio Only
-                            </span>
-                          )}
-                          {activeShotSlide.characterId && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-[10px] font-mono text-amber-200">
-                              <Lock className="w-2.5 h-2.5" />
-                              {activeShotSlide.characterId}
-                            </span>
-                          )}
-                          {activeShotSlide.secondaryCharacterId && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.12] text-[10px] font-mono text-zinc-200">
-                              #2: {activeShotSlide.secondaryCharacterId}
-                            </span>
-                          )}
-                          {activeShotSlide.tertiaryCharacterId && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.12] text-[10px] font-mono text-zinc-200">
-                              #3: {activeShotSlide.tertiaryCharacterId}
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[11px] font-medium text-sky-200">
+                          <Mic className="w-3 h-3" />
+                          អ្នកនិយាយ៖ {speakerNameForSlide(activeShotSlide)}
+                        </span>
+                        {visibleCharacterNames(activeShotSlide).map((n, i) => (
+                          <span
+                            key={`${n}-${i}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/30 text-[11px] text-amber-200"
+                          >
+                            {i === 0 && <Lock className="w-3 h-3" />}
+                            តួទី {i + 1}៖ {n}
+                          </span>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           onJumpToSlide(safeShotIdx);
                           onClose();
                         }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.08] hover:bg-white/[0.14] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.08] hover:bg-white/[0.14] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>មើលលើឆាក 3D</span>
@@ -650,17 +1184,17 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                               .map((c) => `${c.label}: ${c.detail}`)
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                       >
                         {regeneratingSlideId === activeShotSlide.id ? (
                           <>
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>កំពុង Regenerate...</span>
+                            <span>កំពុងបង្កើតឡើងវិញ…</span>
                           </>
                         ) : (
                           <>
                             <RefreshCw className="w-3.5 h-3.5" />
-                            <span>Regenerate ឈុតនេះ (AI)</span>
+                            <span>បង្កើតឈុតនេះឡើងវិញ (AI)</span>
                           </>
                         )}
                       </button>
@@ -670,7 +1204,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                   {/* Exact Original Dialogue */}
                   <div className="p-3.5 rounded-lg bg-[#14141C] border border-white/[0.08] space-y-1">
                     <div className="text-[11px] font-medium text-zinc-400">
-                      ពាក្យសន្ទនា / អត្ថបទដើមពេញលេញ (Full Dialogue — Speaker: {activeShotSlide.characterName || '—'})
+                      ពាក្យសន្ទនា / អត្ថបទដើមពេញលេញ (អ្នកនិយាយ៖ {speakerNameForSlide(activeShotSlide)})
                     </div>
                     <p className="text-sm text-white leading-relaxed">
                       {activeShotSlide.text}
@@ -680,40 +1214,40 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                   {/* Structured Production Fields Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                     <div className="p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">តួអង្គក្នុងឈុត (Characters Present)</span>
+                      <span className="text-zinc-400 block">តួអង្គក្នុងឈុត</span>
                       <span className="text-zinc-100">
-                        {activeShotProd.charactersPresent.join(', ') || 'បរិយាកាសសុទ្ធ'}
+                        {(visibleCharacterNames(activeShotSlide).length > 0 ? visibleCharacterNames(activeShotSlide) : activeShotProd.charactersPresent.map((n) => sanitizeVisibleText(n))).join(', ') || 'បរិយាកាសសុទ្ធ'}
                       </span>
                     </div>
                     <div className="p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">ទីតាំង (Location & Continuity)</span>
+                      <span className="text-zinc-400 block">ទីតាំង</span>
                       <span className="text-zinc-100">
-                        {activeShotProd.location} ({activeShotSlide.sceneId})
+                        {locationNameForSlide(activeShotSlide, activeShotProd.location)}
                       </span>
                     </div>
                     <div className="p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">សកម្មភាពតួអង្គ (Character Actions)</span>
-                      <span className="text-zinc-100">{activeShotProd.characterActions}</span>
+                      <span className="text-zinc-400 block">សកម្មភាពតួអង្គ</span>
+                      <span className="text-zinc-100">{sanitizeVisibleText(activeShotProd.characterActions)}</span>
                     </div>
                     <div className="p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">ទឹកមុខ និងអារម្មណ៍ (Facial Expressions)</span>
-                      <span className="text-zinc-100">{activeShotProd.facialExpressions}</span>
+                      <span className="text-zinc-400 block">ទឹកមុខ និងអារម្មណ៍</span>
+                      <span className="text-zinc-100">{sanitizeVisibleText(activeShotProd.facialExpressions)}</span>
                     </div>
                     <div className="p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">មុំ និងចលនាកាមេរ៉ា (Camera Angle & Movement)</span>
+                      <span className="text-zinc-400 block">មុំ និងចលនាកាមេរ៉ា</span>
                       <span className="text-zinc-100">
-                        {activeShotProd.cameraAngle} · {activeShotProd.cameraMovement}
+                        {sanitizeVisibleText(activeShotProd.cameraAngle)} · {sanitizeVisibleText(activeShotProd.cameraMovement)}
                       </span>
                     </div>
                     <div className="p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">ពន្លឺ និងសំឡេង (Lighting & Sound Effects)</span>
+                      <span className="text-zinc-400 block">ពន្លឺ និងសំឡេង</span>
                       <span className="text-zinc-100">
-                        {activeShotProd.lighting} · {activeShotProd.soundEffects}
+                        {sanitizeVisibleText(activeShotProd.lighting)} · {sanitizeVisibleText(activeShotProd.soundEffects)}
                       </span>
                     </div>
                     <div className="md:col-span-2 p-3 rounded-lg bg-[#121218] border border-white/[0.06] space-y-1">
-                      <span className="text-zinc-400 block">បរិយាកាសផ្ទៃខាងក្រោយ (Background Description)</span>
-                      <span className="text-zinc-100">{activeShotProd.backgroundDescription}</span>
+                      <span className="text-zinc-400 block">បរិយាកាសផ្ទៃខាងក្រោយ</span>
+                      <span className="text-zinc-100">{sanitizeVisibleText(activeShotProd.backgroundDescription)}</span>
                     </div>
                   </div>
 
@@ -723,17 +1257,17 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       [
                         {
                           key: `img-${activeShotSlide.id}`,
-                          title: 'Image Generation Prompt (តាម Script ឈុតនេះ)',
+                          title: 'អត្ថបទបញ្ជារូបភាព (តាមសាច់រឿងឈុតនេះ)',
                           value: activeShotProd.imagePrompt,
                         },
                         {
                           key: `i2v-${activeShotSlide.id}`,
-                          title: 'Image-to-Video Animation Prompt (Motion + Lip-Sync + Camera)',
+                          title: 'អត្ថបទបញ្ជាចលនាវីដេអូពីរូបភាព (ចលនា + មាត់និយាយ + កាមេរ៉ា)',
                           value: activeShotProd.imageToVideoPrompt,
                         },
                         {
                           key: `neg-${activeShotSlide.id}`,
-                          title: 'Negative Prompt (Consistency Guard)',
+                          title: 'អត្ថបទបញ្ជាហាម (រក្សាភាពដូចគ្នា)',
                           value: activeShotProd.negativePrompt,
                         },
                       ] as const
@@ -749,7 +1283,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           <button
                             type="button"
                             onClick={() => copyText(box.key, box.value)}
-                            className="inline-flex items-center gap-1 text-xs text-rose-400 hover:text-rose-300 cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center gap-1 px-2 text-xs text-rose-400 hover:text-rose-300 cursor-pointer shrink-0"
                           >
                             {copiedKey === box.key ? (
                               <>
@@ -764,7 +1298,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                             )}
                           </button>
                         </div>
-                        <p className="text-xs text-zinc-300 leading-relaxed font-mono">
+                        <p className="text-xs text-zinc-300 leading-relaxed font-mono break-words">
                           {box.value}
                         </p>
                       </div>
@@ -777,16 +1311,16 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
 
           {/* TAB 4: AUTOMATIC QUALITY CONTROL + MANUAL VISUAL QC (NO KEY) */}
           {activeTab === 'qc' && (
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
               {/* Summary & Manual Visual QC Control Bar */}
               <div className="p-4 rounded-xl bg-[#13131A] border border-white/[0.08] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="text-sm font-semibold text-white">
-                      ត្រួតពិនិត្យគុណភាពរូបភាព 3D & ចលនាស្វ័យប្រវត្តិ (Visual Quality Control)
+                      ពិនិត្យគុណភាពរូបភាព 3D និងចលនាស្វ័យប្រវត្តិ
                     </div>
                     <div className="text-xs text-zinc-400 font-mono-tabular">
-                      QC មូលដ្ឋាន៖ {totalPassedShots}/{slides.length} ឈុត · ពិនិត្យរូបដោយដៃ (មិនប្រើ key)៖ {Object.keys(visualQcMap).length}/{slides.length} ឈុត
+                      ពិនិត្យគុណភាពមូលដ្ឋាន៖ {totalPassedShots}/{slides.length} ឈុត · ពិនិត្យរូបដោយដៃ (មិនប្រើ key)៖ {Object.keys(visualQcMap).length}/{slides.length} ឈុត
                     </div>
                   </div>
 
@@ -795,7 +1329,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       type="button"
                       disabled={isRunningVisualQc || regeneratingSlideId !== null}
                       onClick={() => onRunVisualQcAll(false)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-100 bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-100 bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                     >
                       {isRunningVisualQc ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
@@ -808,14 +1342,14 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       type="button"
                       disabled={isRunningVisualQc || regeneratingSlideId !== null}
                       onClick={() => onRunVisualQcAll(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                     >
                       {isRunningVisualQc ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <Sparkles className="w-3.5 h-3.5" />
                       )}
-                      <span>ពិនិត្យ & ជួសជុលស្វ័យប្រវត្តិ (Auto-Fix)</span>
+                      <span>ពិនិត្យ និងជួសជុលស្វ័យប្រវត្តិ</span>
                     </button>
                     <button
                       type="button"
@@ -823,10 +1357,10 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                         onGenerateAllVoices();
                         onClose();
                       }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-200 bg-white/[0.06] hover:bg-white/[0.12] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <Mic className="w-3.5 h-3.5 text-rose-400" />
-                      <span>បង្កើតសំឡេង Sync</span>
+                      <span>បង្កើតសំឡេងឱ្យត្រូវនឹងឈុត</span>
                     </button>
                   </div>
                 </div>
@@ -834,14 +1368,14 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                 {visualQcProgress && (
                   <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-sky-500/10 border border-sky-400/20 text-xs text-sky-200">
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    <span className="font-medium">{visualQcProgress.stage}</span>
+                    <span className="font-medium break-words">{sanitizeVisibleText(visualQcProgress.stage)}</span>
                   </div>
                 )}
 
                 {visualQcError && (
                   <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-400/25 text-xs text-rose-200">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{visualQcError}</span>
+                    <span className="break-words">{sanitizeVisibleText(visualQcError)}</span>
                   </div>
                 )}
               </div>
@@ -878,6 +1412,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                           <span className="text-xs text-zinc-400 truncate">
                             {slide.text.slice(0, 72)}
                           </span>
+                          <span className="text-[11px] text-zinc-500 truncate">
+                            {locationNameForSlide(slide)} · អ្នកនិយាយ៖ {speakerNameForSlide(slide)}
+                          </span>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -889,7 +1426,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                             type="button"
                             disabled={isRunningVisualQc || regeneratingSlideId !== null}
                             onClick={() => onVisualCheckSingleShot(idx, false)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.07] hover:bg-white/[0.14] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
                           >
                             <Eye className="w-3 h-3 text-sky-400" />
                             <span>ពិនិត្យរូប 3D</span>
@@ -903,7 +1440,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                   ? onVisualCheckSingleShot(idx, true)
                                   : onRegenerateShot(idx, warnIssues, visualQc?.autoFixDirective)
                               }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                              className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
                             >
                               {regeneratingSlideId === slide.id ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -921,17 +1458,17 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                         <div className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-3 px-2.5 py-1.5 rounded-md bg-white/[0.03] border border-white/[0.06]">
                           {hasCustomMotion && (
                             <span>
-                              Universal 3D Motion៖{' '}
+                              ចលនា 3D៖{' '}
                               <strong className="text-zinc-200">
-                                {slide.stageDirection?.primary?.customMotion?.label || 'Dynamic Keyframe'}
+                                {sanitizeVisibleText(slide.stageDirection?.primary?.customMotion?.label) || 'ចលនាតាមសាច់រឿង'}
                               </strong>
                             </span>
                           )}
                           {hasCustomProp && (
                             <span>
-                              Procedural 3D Prop៖{' '}
+                              វត្ថុកាន់ 3D៖{' '}
                               <strong className="text-zinc-200">
-                                {slide.stageDirection?.primary?.customProp?.name}
+                                {sanitizeVisibleText(slide.stageDirection?.primary?.customProp?.name)}
                               </strong>
                             </span>
                           )}
@@ -940,12 +1477,12 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
 
                       {/* Manual inspection proof (rendered frame + notes) */}
                       {visualQc && (
-                        <div className="grid grid-cols-1 md:grid-cols-[200px_1fr] gap-3 p-3 rounded-lg bg-[#0B0B10] border border-white/[0.08]">
+                        <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)] gap-3 p-3 rounded-lg bg-[#0B0B10] border border-white/[0.08]">
                           <div className="space-y-1.5">
                             <div className="aspect-video w-full rounded-md overflow-hidden border border-white/[0.1] bg-black">
                               <img
                                 src={visualQc.snapshotUrl}
-                                alt={`Rendered 3D frame shot ${report.sceneNumber}`}
+                                alt={`រូប 3D ឈុត ${report.sceneNumber} — ${locationNameForSlide(slide)}`}
                                 className="w-full h-full object-cover"
                               />
                             </div>
@@ -971,9 +1508,9 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                               >
                                 {visualQc.referenceChecked
                                   ? visualQc.identityPassed
-                                    ? 'Identity: PASS'
-                                    : 'Identity: FAIL'
-                                  : 'Identity: UNCHECKED'}
+                                    ? 'អត្តសញ្ញាណ៖ ឆ្លងកាត់'
+                                    : 'អត្តសញ្ញាណ៖ មិនឆ្លងកាត់'
+                                  : 'អត្តសញ្ញាណ៖ មិនទាន់ពិនិត្យ'}
                               </span>
                               <span className="text-zinc-300">{visualQc.identityScore}/100</span>
                             </div>
@@ -985,7 +1522,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 ចំណាំពិនិត្យរូប 3D (មិនប្រើ key)៖
                               </span>
                               <p className="text-zinc-200 leading-relaxed mt-0.5">
-                                {visualQc.observedScene}
+                                {sanitizeVisibleText(visualQc.observedScene)}
                               </p>
                             </div>
 
@@ -993,14 +1530,14 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                                 {visualQc.actorCheck && (
                                   <div className="px-2 py-1 rounded bg-white/[0.03] border border-white/[0.06] text-zinc-300">
-                                    <span className="text-zinc-500">Actor Check៖ </span>
-                                    {visualQc.actorCheck}
+                                    <span className="text-zinc-500">ពិនិត្យតួអង្គ៖ </span>
+                                    {sanitizeVisibleText(visualQc.actorCheck)}
                                   </div>
                                 )}
                                 {visualQc.lipSyncCheck && (
                                   <div className="px-2 py-1 rounded bg-white/[0.03] border border-white/[0.06] text-zinc-300">
-                                    <span className="text-zinc-500">Lip-Sync៖ </span>
-                                    {visualQc.lipSyncCheck}
+                                    <span className="text-zinc-500">មាត់និយាយត្រូវសំឡេង៖ </span>
+                                    {sanitizeVisibleText(visualQc.lipSyncCheck)}
                                   </div>
                                 )}
                               </div>
@@ -1013,7 +1550,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 </span>
                                 <ul className="list-disc pl-4 text-[11px] text-amber-200/90 space-y-0.5">
                                   {visualQc.mismatches.map((m, mIdx) => (
-                                    <li key={mIdx}>{m}</li>
+                                    <li key={mIdx} className="break-words">{sanitizeVisibleText(m)}</li>
                                   ))}
                                 </ul>
                               </div>
@@ -1035,10 +1572,10 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                                 <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
                               )}
                               <span className={chk.status === 'pass' ? 'text-zinc-200' : 'text-amber-300'}>
-                                {chk.label}
+                                {sanitizeVisibleText(chk.label)}
                               </span>
                             </div>
-                            <p className="text-zinc-400 leading-snug">{chk.detail}</p>
+                            <p className="text-zinc-400 leading-snug break-words">{sanitizeVisibleText(chk.detail)}</p>
                           </div>
                         ))}
                       </div>
@@ -1051,14 +1588,14 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
               <div className="p-4 rounded-xl bg-[#11131B] border border-white/[0.1] space-y-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
                   <Info className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>តម្លាភាពនៃសមត្ថភាពប្រព័ន្ធ (Platform Capabilities & Limitations)</span>
+                  <span>តម្លាភាពនៃសមត្ថភាពប្រព័ន្ធ </span>
                 </div>
                 <ul className="text-xs text-zinc-300 space-y-1.5 leading-relaxed list-disc pl-5">
                   <li>
-                    <strong className="text-white">រូបតាម Script + Visual QC៖</strong> មាន Gemini key = រូបដូចមនុស្សប្ដូរតាមឈុត និង Gemini ពិនិត្យរូប; គ្មាន key = រូប Free និងពិនិត្យដោយភ្នែក។ បន្ថែមពីលើចលនា 3D ដែលបានកំណត់ជាមុន ប្រព័ន្ធឥឡូវមានម៉ាស៊ីន <span className="text-zinc-100">Parametric Skeletal Keyframe Animation</span> (បង្កើតចលនាឆ្អឹងថ្មីៗតាម Script ដោយស្វ័យប្រវត្តិ) + <span className="text-zinc-100">Procedural 3D Prop Composer</span> (បង្កើតវត្ថុកាន់ថ្មីៗ) + <span className="text-zinc-100">Manual Visual QC</span> ដែលបង្ហាញរូបភាពពិតប្រាកដឱ្យពិនិត្យ និងជួសជុល (បង្កើតឈុតថ្មី) មុនបន្តទៅឈុតបន្ទាប់។ រូបភាពមានចលនាកាមេរ៉ា មិនមែនវីដេអូតួអង្គធ្វើចលនាពិតទេ។
+                    <strong className="text-white">រូបតាមសាច់រឿង + ពិនិត្យគុណភាពរូប៖</strong> មាន Gemini key = រូបដូចមនុស្សប្ដូរតាមឈុត និង Gemini ពិនិត្យរូប; គ្មាន key = រូបឥតគិតថ្លៃ និងពិនិត្យដោយភ្នែក។ បន្ថែមពីលើចលនា 3D ដែលបានកំណត់ជាមុន ប្រព័ន្ធឥឡូវមានម៉ាស៊ីន <span className="text-zinc-100">Parametric Skeletal Keyframe Animation</span> (បង្កើតចលនាឆ្អឹងថ្មីៗតាមសាច់រឿងដោយស្វ័យប្រវត្តិ) + <span className="text-zinc-100">Procedural 3D Prop Composer</span> (បង្កើតវត្ថុកាន់ថ្មីៗ) + <span className="text-zinc-100">ការពិនិត្យគុណភាពរូបដោយដៃ</span> ដែលបង្ហាញរូបភាពពិតប្រាកដឱ្យពិនិត្យ និងជួសជុល (បង្កើតឈុតថ្មី) មុនបន្តទៅឈុតបន្ទាប់។ រូបភាពមានចលនាកាមេរ៉ា មិនមែនវីដេអូតួអង្គធ្វើចលនាពិតទេ។
                   </li>
                   <li>
-                    <strong className="text-white">ដែនកំណត់នៃ Three.js ធៀបនឹង AI Video Diffusion៖</strong> Three.js អាចបង្កើតពិភព 3D, វត្ថុ និងចលនាឆ្អឹងស្វ័យប្រវត្តិបានលឿន និងឥតគិតថ្លៃក្នុង Browser ប៉ុន្តែសម្រាប់ចលនាមនុស្សកម្រិតភាពយន្តស្មុគស្មាញខ្លាំង (ដូចជាការបត់សម្លៀកបំពាក់ ឬទឹកហូរប្រាកដនិយម) ត្រូវការម៉ាស៊ីន AI Video Generation ខាងក្រៅ (ដូចជា Veo / Kling / Runway)។ ស្ទូឌីយោនេះបង្កើត <span className="text-zinc-100">Image Prompt, Image-to-Video Prompt និង Negative Prompt</span> ពេញលេញគ្រប់ឈុតរួចជាស្រេចសម្រាប់នាំទៅប្រើបន្ត។
+                    <strong className="text-white">ដែនកំណត់នៃ Three.js ធៀបនឹង AI Video Diffusion៖</strong> Three.js អាចបង្កើតពិភព 3D, វត្ថុ និងចលនាឆ្អឹងស្វ័យប្រវត្តិបានលឿន និងឥតគិតថ្លៃក្នុងកម្មវិធីរុករក ប៉ុន្តែសម្រាប់ចលនាមនុស្សកម្រិតភាពយន្តស្មុគស្មាញខ្លាំង (ដូចជាការបត់សម្លៀកបំពាក់ ឬទឹកហូរប្រាកដនិយម) ត្រូវការម៉ាស៊ីន AI Video Generation ខាងក្រៅ (ដូចជា Veo / Kling / Runway)។ ស្ទូឌីយោនេះបង្កើត <span className="text-zinc-100">អត្ថបទបញ្ជារូបភាព អត្ថបទបញ្ជាចលនាវីដេអូ និងអត្ថបទបញ្ជាហាម</span> ពេញលេញគ្រប់ឈុតរួចជាស្រេចសម្រាប់នាំទៅប្រើបន្ត។
                   </li>
                 </ul>
               </div>

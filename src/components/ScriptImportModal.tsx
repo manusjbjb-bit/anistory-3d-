@@ -32,6 +32,8 @@ interface ScriptImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentSlides: SlideItem[];
+  /** Current project genre — modal must reflect it on open (audit fix). */
+  currentGenre?: StoryGenre;
   onImportSlides: (
     newSlides: SlideItem[],
     autoGenerateVoices: boolean,
@@ -279,6 +281,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   isOpen,
   onClose,
   currentSlides,
+  currentGenre,
   onImportSlides,
 }) => {
   const [rawScript, setRawScript] = useState('');
@@ -307,8 +310,9 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
       // Locked hotel cast is opt-in per script, never inherited from a
       // previous modal session (2026-12-18 character-definition check).
       setLockHotelReferenceCast(false);
+      if (currentGenre) setSelectedGenre(currentGenre);
     }
-  }, [isOpen, currentSlides]);
+  }, [isOpen, currentSlides, currentGenre]);
 
   if (!isOpen) return null;
 
@@ -327,7 +331,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
     setParseStatus(
       hasGeminiKey
         ? 'Gemini កំពុងវិភាគ Script និងរៀបរូបដូចមនុស្សតាមឈុត…'
-        : 'កំពុងវិភាគ Script ក្នុង Browser (Free)…'
+        : 'កំពុងវិភាគ Script ក្នុង Browser (ឥតគិតថ្លៃ)…'
     );
     // Persist the key before parsing so image generation uses the same one.
     saveGeminiApiKey(geminiApiKey);
@@ -1076,7 +1080,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               {hasGeminiKey
                 ? 'Gemini · រូបដូចមនុស្ស (ប្ដូររូប និង Background តាម Script)'
-                : 'Free · មិនប្រើ key'}
+                : 'ឥតគិតថ្លៃ · មិនប្រើ key'}
             </div>
             <label className="block space-y-1">
               <span className="text-[11px] font-medium text-zinc-300">
@@ -1090,7 +1094,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                   value={geminiApiKey}
                   onChange={(e) => setGeminiApiKey(e.target.value)}
                   onBlur={() => saveGeminiApiKey(geminiApiKey)}
-                  placeholder="បិទភ្ជាប់ Gemini API Key នៅទីនេះ (ទទេ = Free)"
+                  placeholder="បិទភ្ជាប់ Gemini API Key នៅទីនេះ (ទទេ = ឥតគិតថ្លៃ)"
                   className="flex-1 min-w-0 px-3 py-2 text-sm text-zinc-100 bg-[#0A0A0E] border border-white/[0.12] rounded-lg focus:outline-none focus:border-sky-500 disabled:opacity-60"
                 />
                 {hasGeminiKey && (
@@ -1110,8 +1114,8 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
             </label>
             <p className="text-[11px] leading-relaxed text-zinc-400">
               {hasGeminiKey
-                ? 'មាន Key៖ Gemini វិភាគ Script ហើយបង្កើតរូបដូចមនុស្សពិត ដែលរូប សកម្មភាព អារម្មណ៍ Background និងកាមេរ៉ាប្ដូរគ្រប់ឈុតតាម Script (តួអង្គរក្សាមុខ/សម្លៀកបំពាក់ដដែល)។ ប្រើ quota ប្រហែល 1 រូបក្នុងមួយឈុត + ការវិភាគ Script។ ចំណាំ៖ រូបភាព Gemini មិនមានក្នុង Free tier ទេ (quota = 0) — key ឥតគិតថ្លៃវិភាគ Script បាន តែបង្កើតរូបមិនបាន ហើយឈុតនោះនឹងប្រើរូប Free ជំនួសដោយបង្ហាញមូលហេតុច្បាស់។ ត្រូវការ key ដែលបើក billing/paid tier ទើបបានរូប Gemini ពិត។'
-                : 'គ្មាន Key៖ ប្រើរបៀប Free — វិភាគ Script ក្នុង Browser និងបង្កើតរូប Cartoon ឥតគិតថ្លៃម្តងមួយឈុត (ប្រហែល 45 វិនាទីក្នុងមួយរូប) គុណភាពទាបជាង និងយឺតជាង។ ដាក់ Key ខាងលើដើម្បីបានរូបដូចមនុស្ស។'}{' '}
+                ? 'មាន Key៖ Gemini វិភាគ Script ហើយបង្កើតរូបដូចមនុស្សពិត ដែលរូប សកម្មភាព អារម្មណ៍ Background និងកាមេរ៉ាប្ដូរគ្រប់ឈុតតាម Script (តួអង្គរក្សាមុខ/សម្លៀកបំពាក់ដដែល)។ ប្រើ quota ប្រហែល 1 រូបក្នុងមួយឈុត + ការវិភាគ Script។ ចំណាំ៖ រូបភាព Gemini មិនមានក្នុង Free tier ទេ (quota = 0) — key ឥតគិតថ្លៃវិភាគ Script បាន តែបង្កើតរូបមិនបាន ហើយឈុតនោះនឹងប្រើរូបឥតគិតថ្លៃជំនួសដោយបង្ហាញមូលហេតុច្បាស់។ ត្រូវការ key ដែលបើក billing/paid tier ទើបបានរូប Gemini ពិត។'
+                : 'គ្មាន Key៖ ប្រើរបៀបឥតគិតថ្លៃ — វិភាគ Script ក្នុង Browser និងបង្កើតរូបគំនូរជីវចល 3D ឥតគិតថ្លៃម្តងមួយឈុត (ប្រហែល 45 វិនាទីក្នុងមួយរូប) គុណភាពទាបជាង និងយឺតជាង។ ដាក់ Key ខាងលើដើម្បីបានរូបដូចមនុស្ស។'}{' '}
               សំឡេងខ្មែរ Piseth/Sreymom ដូចមុន។
             </p>
             {parseStatus && statusStep === 'parsing' && (
@@ -1129,6 +1133,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           />
 
           <div className="space-y-2.5">
+            {/សណ្ឋាគារ|បន្ទប់លេខ\s*៧|បន្ទប់លេខ7|វិសាល|ខ្មោចស្រី/.test(rawScript) && (
             <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] p-3 space-y-2.5">
               <label className="flex items-start gap-2.5 text-xs text-amber-100 cursor-pointer select-none">
                 <input
@@ -1165,8 +1170,8 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                         <div className="text-[11px] font-semibold text-zinc-100 truncate">
                           {ch.name}
                         </div>
-                        <div className="text-[9px] font-mono text-amber-300/90 truncate">
-                          {ch.id}
+                        <div className="text-[10px] text-amber-300/90 truncate">
+                          {CHARACTER_ARCHETYPES[ch.archetype]?.shortKm || 'តួអង្គ'}
                         </div>
                       </div>
                     </div>
@@ -1174,6 +1179,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 </div>
               )}
             </div>
+            )}
 
             <label className="flex items-center gap-2.5 text-xs text-zinc-200 cursor-pointer select-none py-0.5">
               <input
@@ -1238,7 +1244,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
               {statusStep === 'parsing' ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{hasGeminiKey ? 'Gemini កំពុងវិភាគ Script...' : 'កំពុងវិភាគ Script (Free)...'}</span>
+                  <span>{hasGeminiKey ? 'Gemini កំពុងវិភាគ Script...' : 'កំពុងវិភាគ Script (ឥតគិតថ្លៃ)...'}</span>
                 </>
               ) : (
                 <>

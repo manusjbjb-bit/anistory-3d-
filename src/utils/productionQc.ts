@@ -16,6 +16,7 @@ import type {
   StoryGenre,
   VisualQcResult,
 } from '../types/studio';
+import { dedupeLocations, hasDialogueQuotes } from './auditFixes';
 
 const PLAIN_STUDIO_SCENES = new Set(['minimal-studio', 'clean-corporate', 'warm-aurora', 'pitch-black']);
 
@@ -23,6 +24,45 @@ const DEFAULT_NEGATIVE_PROMPT =
   'live-action human, photorealistic real person, changing face, inconsistent clothing, new random character design, deformed hands, extra limbs, plain studio background, flat 2D clip art, blurry, text overlay, watermark';
 
 const SCENE_LABEL_MAP = new Map(SCENE_ASSETS.map((s) => [s.id, s.labelKm]));
+
+/** Strip raw internal IDs ("ដារ៉ា [char_x1]", "char_x1") from display text. */
+function displayName(raw: string | undefined | null, fallback: string): string {
+  const cleaned = (raw || '')
+    .replace(/\s*\[(?:char_|CHAR_|loc_)[^\]]*\]/g, '')
+    .trim();
+  if (!cleaned || /^(?:char_|CHAR_|loc_)/.test(cleaned)) return fallback;
+  return cleaned;
+}
+
+function profileById(
+  bible: ProductionBible | null | undefined,
+  id: string | undefined
+): CharacterProfile | undefined {
+  if (!id) return undefined;
+  return (
+    bible?.characters.find((c) => c.id === id) ||
+    (bible?.characters.some((c) => c.id.startsWith('CHAR_0'))
+      ? LOCKED_HOTEL_CHAR_MAP.get(id)
+      : undefined)
+  );
+}
+
+/**
+ * User-facing speaker name, resolved from speakerRole/speakerCharacterId.
+ * Narration is always the narrator; a character speaker resolves through
+ * the bible. Raw IDs never reach the display string.
+ */
+export function resolveSpeakerDisplayName(
+  slide: SlideItem,
+  bible?: ProductionBible | null
+): string {
+  if (slide.speakerRole === 'narrator') return 'អ្នកនិទានរឿង';
+  const speaker = profileById(bible, slide.speakerCharacterId);
+  if (speaker) return displayName(speaker.name, 'អ្នកនិយាយ');
+  const primary = profileById(bible, slide.characterId || slide.characterAppearance?.id);
+  if (primary) return displayName(primary.name, 'អ្នកនិយាយ');
+  return displayName(slide.characterName, 'អ្នកនិយាយ');
+}
 
 /**
  * Ensures any slide (even manually created or older saved projects) has a complete
@@ -101,13 +141,13 @@ export function ensureShotProductionSheet(
   const suppressPrimaryNarrator =
     slide.characterArchetype === 'narrator' && !slide.showNarratorCharacter;
   if (slide.characterAction !== 'none' && slide.showCharacter !== false && !suppressPrimaryNarrator) {
-    charactersPresent.push(pProfile ? `${pProfile.name} [${pProfile.id}]` : charName);
+    charactersPresent.push(displayName(pProfile?.name || charName, charName));
   }
   if (secName && (secArch !== 'narrator' || slide.showNarratorCharacter)) {
-    charactersPresent.push(sProfile ? `${sProfile.name} [${sProfile.id}]` : secName);
+    charactersPresent.push(displayName(sProfile?.name || secName, secName));
   }
   if (tertName && (tertArch !== 'narrator' || slide.showNarratorCharacter)) {
-    charactersPresent.push(tProfile ? `${tProfile.name} [${tProfile.id}]` : tertName);
+    charactersPresent.push(displayName(tProfile?.name || tertName, tertName));
   }
 
   const identityText = pProfile
@@ -292,7 +332,8 @@ export function deriveProductionBibleFromSlides(
     genre,
     ...(usesLockedSheet ? { characterReferenceSheetUrl: HOTEL_REFERENCE_SHEET_URL } : {}),
     characters: Array.from(charMap.values()),
-    locations: Array.from(locMap.values()),
+    // One location per distinct scene place actually used, Khmer names.
+    locations: dedupeLocations(Array.from(locMap.values()), slides).locations,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -314,6 +355,11 @@ export function runAutomaticQc(
   visualQcMap?: Record<string, VisualQcResult>
 ): ShotQcReport[] {
   const studioRequested = Boolean(bible?.sourceScript && /ស្ទូឌីយោ|studio/i.test(bible.sourceScript));
+  // Location checks run against deduped locations (one per scene place
+  // actually used), so a bible carrying Gemini+local duplicates does not
+  // confuse continuity or display.
+  const deduped = dedupeLocations(bible?.locations ?? [], slides);
+  const dedupedLocationById = new Map(deduped.locations.map((l) => [l.id, l]));
 
   return slides.map((slide, idx) => {
     const prod = ensureShotProductionSheet(slide, idx, bible);
@@ -344,11 +390,15 @@ export function runAutomaticQc(
         detail: 'ឈុតចំណងជើង ឬបរិយាកាសសុទ្ធ (មិនមានតួអង្គ 3D លើអេក្រង់)',
       });
     } else if (visualQc?.referenceChecked && visualQc.identityPassed) {
+      const boundNames = boundIds
+        .map((id) => profileById(bible, id)?.name)
+        .filter((name): name is string => Boolean(name))
+        .map((name) => displayName(name, 'តួអង្គ'));
       checks.push({
         key: 'characterIdentity',
         label: 'អត្តសញ្ញាណតួអង្គ 3D (Visual Identity)',
         status: 'pass',
-        detail: `បានផ្ទៀងផ្ទាត់រូប 3D (${visualQc.identityScore}/100) · ID: ${boundIds.join(' + ') || slide.characterName || '—'}`,
+        detail: `បានផ្ទៀងផ្ទាត់រូប 3D (${visualQc.identityScore}/100) · ${boundNames.join(' + ') || displayName(slide.characterName, 'តួអង្គ')}`,
       });
     } else if (visualQc?.referenceChecked && !visualQc.identityPassed) {
       checks.push({
@@ -364,8 +414,10 @@ export function runAutomaticQc(
         status: 'warn',
         detail:
           boundIds.length > 0
-            ? `បានភ្ជាប់ ID (${boundIds.join(' + ')}) ប៉ុន្តែមិនទាន់ពិនិត្យរូប 3D ពិតប្រាកដទេ — ចុច «ពិនិត្យរូប 3D ដោយដៃ»`
-            : 'មិនទាន់ភ្ជាប់ Character ID និងមិនទាន់ពិនិត្យរូប 3D ទេ — សូមអនុវត្តរូបយោងថ្មី',
+            ? `បានភ្ជាប់តួអង្គ (${boundIds
+                .map((id) => displayName(profileById(bible, id)?.name, 'តួអង្គ'))
+                .join(' + ')}) ប៉ុន្តែមិនទាន់ពិនិត្យរូប 3D ពិតប្រាកដទេ — ចុច «ពិនិត្យរូប 3D ដោយដៃ»`
+            : 'មិនទាន់ភ្ជាប់តួអង្គ និងមិនទាន់ពិនិត្យរូប 3D ទេ — សូមអនុវត្តរូបយោងថ្មី',
       });
     }
 
@@ -379,45 +431,67 @@ export function runAutomaticQc(
       Boolean(slide.showNarratorCharacter) === false &&
       slide.speakerRole !== 'narrator';
 
-    const speakerProfile = slide.speakerCharacterId
-      ? bible?.characters.find((c) => c.id === slide.speakerCharacterId) ||
-        (bible?.characters.some((c) => c.id.startsWith('CHAR_0'))
-          ? LOCKED_HOTEL_CHAR_MAP.get(slide.speakerCharacterId)
-          : undefined)
-      : undefined;
+    const speakerProfile = profileById(bible, slide.speakerCharacterId);
+    const speakerName = resolveSpeakerDisplayName(slide, bible);
+    const quotedDialogue = hasDialogueQuotes(slide.text);
+    // A speaker id that resolves nowhere in a non-empty bible is dangling
+    // (e.g. its character was deleted) — warn by name, never by raw ID.
+    const danglingSpeaker = Boolean(
+      slide.speakerCharacterId &&
+        bible &&
+        bible.characters.length > 0 &&
+        !speakerProfile
+    );
 
     if (slide.speakerRole === 'narrator') {
+      const narratorOk = hasDialogue && !quotedDialogue && !slide.speakerCharacterId;
       checks.push({
         key: 'speakerLipSync',
         label: 'អ្នកនិយាយ និង Lip-Sync',
-        status: hasDialogue ? 'pass' : 'warn',
-        detail: hasDialogue
-          ? 'ការនិទានរឿង (Audio Only) — គ្មានតួអង្គអ្នកនិទានរឿង 3D និងតួអង្គលើឆាកមិនធ្វើ Lip-Sync ទេ'
-          : 'មិនមានអត្ថបទនិទានរឿងក្នុងឈុតនេះ',
+        status: narratorOk ? 'pass' : 'warn',
+        detail: !hasDialogue
+          ? 'មិនមានអត្ថបទនិទានរឿងក្នុងឈុតនេះ'
+          : quotedDialogue
+            ? 'អត្ថបទមានសញ្ញាសម្រង់ «» ប៉ុន្តែអ្នកនិយាយត្រូវបានកំណត់ជាអ្នកនិទានរឿង — សូមជ្រើសតួអង្គអ្នកនិយាយ'
+            : slide.speakerCharacterId
+              ? `ការនិទានរឿងដោយ «${speakerName}» ប៉ុន្តែនៅមានតួអង្គអ្នកនិយាយជាប់ — គួរលុបចេញ`
+              : 'ការនិទានរឿង (Audio Only) — គ្មានតួអង្គអ្នកនិទានរឿង 3D និងតួអង្គលើឆាកមិនធ្វើ Lip-Sync ទេ',
       });
     } else {
-      const speakerName = speakerProfile?.name || slide.characterName || 'Speaker';
-      const speakerOk = hasDialogue && !unwantedVisibleNarrator;
+      const narrationWithCharacterSpeaker = hasDialogue && !quotedDialogue && !slide.isTitleCard;
+      const speakerOk =
+        hasDialogue && !unwantedVisibleNarrator && !danglingSpeaker && !narrationWithCharacterSpeaker;
       checks.push({
         key: 'speakerLipSync',
         label: 'អ្នកនិយាយ និង Lip-Sync',
         status: speakerOk ? 'pass' : 'warn',
         detail: speakerOk
-          ? `មានតែ «${speakerName}»${slide.speakerCharacterId ? ` [${slide.speakerCharacterId}]` : ''} ប៉ុណ្ណោះដែលធ្វើ Lip-Sync`
-          : 'តួអង្គអ្នកនិយាយមិនទាន់កំណត់ត្រឹមត្រូវ (កំពុងចង្អុលទៅអ្នកនិទានរឿង) — សូមជ្រើស Speaker ID',
+          ? `មានតែ «${speakerName}» ប៉ុណ្ណោះដែលធ្វើ Lip-Sync`
+          : narrationWithCharacterSpeaker
+            ? `អត្ថបទគ្មានសញ្ញាសម្រង់ «» ជាការនិទានរឿង ប៉ុន្តែអ្នកនិយាយគឺ «${speakerName}» — គួរដូរទៅអ្នកនិទានរឿង`
+            : danglingSpeaker
+              ? `អ្នកនិយាយ «${speakerName}» មិនមានក្នុងបញ្ជីតួអង្គទេ — សូមជ្រើសអ្នកនិយាយឡើងវិញ`
+              : 'តួអង្គអ្នកនិយាយមិនទាន់កំណត់ត្រឹមត្រូវ (កំពុងចង្អុលទៅអ្នកនិទានរឿង) — សូមជ្រើសអ្នកនិយាយ',
       });
     }
 
     // 3. Background Continuity (no plain studio on story scenes unless requested)
     const isPlainStudioViolation =
       !slide.isTitleCard && !studioRequested && PLAIN_STUDIO_SCENES.has(slide.sceneId);
+    const keptLocation =
+      dedupedLocationById.get(deduped.idMap[prod.locationId || ''] || '') ||
+      dedupedLocationById.get(`loc_${slide.sceneId}`);
+    const locationName = displayName(
+      keptLocation?.name || prod.location,
+      SCENE_LABEL_MAP.get(slide.sceneId) || 'បរិយាកាសរឿង'
+    );
     checks.push({
       key: 'backgroundContinuity',
       label: 'បរិយាកាស និងភាពបន្ត (Background)',
       status: isPlainStudioViolation ? 'warn' : 'pass',
       detail: isPlainStudioViolation
-        ? `ប្រើផ្ទៃ Studio ទទេ (${slide.sceneId}) លើឈុតសាច់រឿង — គួរដូរទៅបរិយាកាសពិត`
-        : `បរិយាកាស 3D ពិត៖ ${prod.location} (${slide.sceneId})`,
+        ? 'ប្រើផ្ទៃ Studio ទទេលើឈុតសាច់រឿង — គួរដូរទៅបរិយាកាសពិត'
+        : `បរិយាកាស 3D ពិត៖ ${locationName}`,
     });
 
     // 4. Animation Movement & Physical Acting
@@ -516,8 +590,10 @@ export function buildProductionMarkdown(
   }
 
   lines.push('## 2. LOCATIONS & ENVIRONMENT CONTINUITY');
-  for (const loc of bible.locations) {
-    lines.push(`### ${loc.name} (\`${loc.sceneId}\`)`);
+  const deduped = dedupeLocations(bible.locations, slides);
+  const dedupedLocationById = new Map(deduped.locations.map((l) => [l.id, l]));
+  for (const loc of deduped.locations) {
+    lines.push(`### ${displayName(loc.name, 'ទីតាំងរឿង')}`);
     lines.push(`- **Description**: ${loc.description}`);
     lines.push(`- **Lighting**: ${loc.lighting}`);
     lines.push(`- **Atmosphere**: ${loc.atmosphere}`);
@@ -531,11 +607,21 @@ export function buildProductionMarkdown(
     const speakerLabel =
       slide.speakerRole === 'narrator'
         ? 'Narrator (Audio-Only Voiceover — No visible 3D narrator)'
-        : `${slide.characterName || 'Speaker'}${slide.speakerCharacterId ? ` [${slide.speakerCharacterId}]` : ''}`;
+        : resolveSpeakerDisplayName(slide, bible);
+    const keptLocation =
+      dedupedLocationById.get(deduped.idMap[prod.locationId || ''] || '') ||
+      dedupedLocationById.get(`loc_${slide.sceneId}`);
     lines.push(`### Scene ${prod.sceneNumber}: ${prod.sceneTitle}`);
     lines.push(`- **Duration**: ${slide.duration.toFixed(1)}s`);
-    lines.push(`- **Location**: ${prod.location} (\`${slide.sceneId}\`)`);
-    lines.push(`- **Characters Present**: ${prod.charactersPresent.join(', ') || 'Environment Only'}`);
+    lines.push(
+      `- **Location**: ${displayName(keptLocation?.name || prod.location, 'ទីតាំងរឿង')}`
+    );
+    lines.push(
+      `- **Characters Present**: ${
+        prod.charactersPresent.map((name) => displayName(name, 'តួអង្គ')).join(', ') ||
+        'Environment Only'
+      }`
+    );
     lines.push(`- **Speaker (Lip-Sync Target)**: ${speakerLabel}`);
     lines.push(`- **Character Actions**: ${prod.characterActions}`);
     lines.push(`- **Facial Expressions**: ${prod.facialExpressions}`);

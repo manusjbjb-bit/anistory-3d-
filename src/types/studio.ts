@@ -537,4 +537,8 @@ export interface ProjectSettings {
   sfxVolume: number; // 0 to 1
   customAudioVolume: number; // 0 to 1
   muted: boolean;
+  /** Player subtitle (slide typography) on/off. Default on. */
+  showSubtitles?: boolean;
+  /** Named Edge voice choice; 'auto' follows speaker archetype. */
+  voiceChoice?: 'auto' | 'km-KH-PisethNeural' | 'km-KH-SreymomNeural';
 }

@@ -14,6 +14,7 @@ import {
   Moon,
   Music,
   Play,
+  RefreshCw,
   Sliders,
   Sparkles,
   Square,
@@ -32,7 +33,6 @@ import {
   CHARACTER_ACTION_LABELS,
   CHARACTER_ARCHETYPES,
   COLOR_GRADE_LABELS,
-  LOCKED_HOTEL_CHARACTERS,
   SCENE_ASSETS,
   SFX_LABELS,
   TRANSITION_LABELS,
@@ -43,6 +43,7 @@ import type {
   CameraShotType,
   CharacterActionType,
   CharacterArchetype,
+  CharacterProfile,
   ColorGradeType,
   ProjectSettings,
   SfxType,
@@ -50,6 +51,7 @@ import type {
   TextAnimationType,
   TextPosition,
   TransitionType,
+  VoiceName,
 } from '../types/studio';
 
 type InspectorTab = 'text' | 'motion' | 'audio';
@@ -80,6 +82,16 @@ interface SlideInspectorProps {
   onClearSlideVoice: () => void;
   onUploadCustomAudio: (file: File) => void;
   onRemoveCustomAudio: () => void;
+  /** Current story cast (Production Bible characters). Hotel cast is shown
+   *  only when this list actually contains the locked hotel characters. */
+  characters?: CharacterProfile[];
+  onRegenerateSlideImage?: () => void;
+  isRegeneratingImage?: boolean;
+  imageProviderLabel?: string;
+  /** Edge voice choice: 'auto' | 'km-KH-PisethNeural' | 'km-KH-SreymomNeural'.
+   *  slide.voiceName only holds Gemini names, so the parent owns this value. */
+  voiceChoice?: string;
+  onVoiceChoiceChange?: (v: string) => void;
 }
 
 const COLOR_SWATCHES = [
@@ -96,6 +108,15 @@ const REF_PANEL_BG_POS: Record<number, string> = {
   2: 'bg-[position:66.66%_14%]',
   3: 'bg-[position:100%_14%]',
 };
+
+// Names that identify the locked hotel-ghost cast in a story's character list.
+const HOTEL_CAST_NAMES = new Set(['វាសនា', 'បងស្រីមេម៉ាយ', 'តាចាស់', 'ក្មេងស្រីខ្មោច']);
+
+const VOICE_CHOICES = [
+  { value: 'auto', label: 'ស្វ័យប្រវត្តិតាមអ្នកនិយាយ' },
+  { value: 'km-KH-PisethNeural', label: 'ពិសិដ្ឋ (Piseth)' },
+  { value: 'km-KH-SreymomNeural', label: 'ស្រីមុំ (Sreymom)' },
+] as const;
 
 export const SlideInspector: React.FC<SlideInspectorProps> = ({
   slide,
@@ -123,11 +144,213 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
   onClearSlideVoice,
   onUploadCustomAudio,
   onRemoveCustomAudio,
+  characters,
+  onRegenerateSlideImage,
+  isRegeneratingImage,
+  imageProviderLabel,
+  voiceChoice,
+  onVoiceChoiceChange,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTab>('text');
   const [sceneFilter, setSceneFilter] = useState<'all' | 'folktale' | 'general' | 'horror'>('all');
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  // Fallback voice choice when the parent has not wired voiceChoice yet;
+  // keyed by slide so it never leaks onto another slide.
+  const [localVoiceChoice, setLocalVoiceChoice] = useState<{ slideId: string; value: string } | null>(null);
+
+  const charactersList = characters ?? [];
+  const hotelCharacters = charactersList.filter(
+    (c) => c.lockedIdentity || HOTEL_CAST_NAMES.has(c.name.trim())
+  );
+  const hasHotelCast = hotelCharacters.length > 0;
+  const primaryId = slide.characterId || slide.characterAppearance?.id;
+  const secondaryId = slide.secondaryCharacterId || slide.secondaryAppearance?.id;
+  const tertiaryId = slide.tertiaryCharacterId || slide.tertiaryAppearance?.id;
+  const primaryCharacter = charactersList.find((c) => c.id === primaryId);
+  const secondaryCharacter = charactersList.find((c) => c.id === secondaryId);
+  const tertiaryCharacter = charactersList.find((c) => c.id === tertiaryId);
+
+  // Single source of truth for the speaker: speakerRole + speakerCharacterId
+  // resolved against the current story cast. characterName is only the
+  // visible primary actor's name and never overrides the speaker.
+  const isNarrator = slide.speakerRole === 'narrator';
+  const speakerCharacter = isNarrator
+    ? undefined
+    : charactersList.find((c) => c.id === (slide.speakerCharacterId || primaryId));
+  const speakerDisplayName = isNarrator
+    ? 'អ្នកនិទានរឿង'
+    : speakerCharacter?.name || slide.characterName?.trim() || 'តួអង្គទី១';
+  const speakerSelectValue = isNarrator
+    ? '__narrator__'
+    : speakerCharacter?.id || slide.speakerCharacterId || primaryId || '__primary__';
+  const speakerOptionsExtra =
+    !isNarrator && !speakerCharacter && speakerSelectValue !== '__primary__'
+      ? [{ value: speakerSelectValue, label: speakerDisplayName }]
+      : !charactersList.some((c) => c.id === primaryId) && primaryId
+        ? [{ value: primaryId, label: slide.characterName?.trim() || 'តួអង្គទី១' }]
+        : [];
+
+  const effectiveVoiceChoice =
+    voiceChoice ?? (localVoiceChoice?.slideId === slide.id ? localVoiceChoice.value : 'auto');
+
+  const providerLabel =
+    imageProviderLabel ||
+    (slide.imageProvider === 'gemini'
+      ? 'Gemini'
+      : slide.imageProvider === 'pollinations'
+        ? 'Free'
+        : slide.imageProvider === 'user'
+          ? 'រូបផ្ទាល់ខ្លួន'
+          : 'រូប AI');
+
+  const handleSpeakerChange = (value: string) => {
+    if (value === '__narrator__') {
+      // Visible primary actor (characterName/characterId) stays untouched.
+      onUpdateSlide({
+        speakerRole: 'narrator',
+        speakerCharacterId: undefined,
+        voiceName: 'Charon',
+        voiceStyle: CHARACTER_ARCHETYPES.narrator.style,
+      });
+      return;
+    }
+    const profile = charactersList.find((c) => c.id === value);
+    if (!profile) {
+      onUpdateSlide({
+        speakerRole: 'character',
+        speakerCharacterId: value === '__primary__' ? primaryId : value,
+      });
+      return;
+    }
+    const meta = CHARACTER_ARCHETYPES[profile.archetype];
+    const isPrimary = profile.id === primaryId;
+    onUpdateSlide({
+      speakerRole: 'character',
+      speakerCharacterId: profile.id,
+      voiceName: meta.voiceName,
+      voiceStyle: meta.style,
+      // characterName/archetype describe the visible primary actor: sync
+      // them only when the speaker IS that primary actor.
+      ...(isPrimary
+        ? { characterName: profile.name, characterArchetype: profile.archetype }
+        : {}),
+    });
+  };
+
+  const handleVoiceChoiceChange = (value: string) => {
+    setLocalVoiceChoice({ slideId: slide.id, value });
+    onVoiceChoiceChange?.(value);
+    // slide.voiceName cannot hold Edge names; store the closest Gemini name
+    // so existing Gemini-voice paths still follow the chosen gender.
+    const spokenArchetype = isNarrator
+      ? 'narrator'
+      : speakerCharacter?.archetype || slide.characterArchetype || 'narrator';
+    const meta = CHARACTER_ARCHETYPES[spokenArchetype];
+    const closestVoiceName: VoiceName =
+      value === 'km-KH-PisethNeural'
+        ? spokenArchetype === 'male_old' || spokenArchetype === 'king' || spokenArchetype === 'monster_giant'
+          ? 'Fenrir'
+          : spokenArchetype === 'narrator'
+            ? 'Charon'
+            : 'Puck'
+        : value === 'km-KH-SreymomNeural'
+          ? spokenArchetype === 'female_old' || spokenArchetype === 'ghost_female'
+            ? 'Kore'
+            : 'Zephyr'
+          : meta.voiceName;
+    onUpdateSlide({ voiceName: closestVoiceName, voiceStyle: meta.style });
+  };
+
+  const applyPrimaryCharacter = (profile: CharacterProfile) => {
+    if (!settings.show3DCharacters) onUpdateSettings({ show3DCharacters: true });
+    const meta = CHARACTER_ARCHETYPES[profile.archetype];
+    const speakerWasPrimary =
+      !isNarrator && (!slide.speakerCharacterId || slide.speakerCharacterId === primaryId);
+    onUpdateSlide({
+      characterId: profile.id,
+      characterName: profile.name,
+      characterArchetype: profile.archetype,
+      characterAppearance: { ...profile.appearance },
+      voiceName: meta.voiceName,
+      voiceStyle: meta.style,
+      showCharacter: true,
+      ...(speakerWasPrimary
+        ? { speakerRole: 'character' as const, speakerCharacterId: profile.id }
+        : {}),
+    });
+  };
+
+  const applySecondaryCharacter = (profile: CharacterProfile | null) => {
+    if (!profile) {
+      onUpdateSlide({
+        secondaryCharacterId: undefined,
+        secondaryArchetype: 'none',
+        secondaryAppearance: undefined,
+      });
+      onReplaySlide();
+      return;
+    }
+    const autoTwoShot = slide.cameraShot !== 'two-shot' && slide.cameraShot !== 'over-shoulder';
+    onUpdateSlide({
+      secondaryCharacterId: profile.id,
+      secondaryArchetype: profile.archetype,
+      secondaryAppearance: { ...profile.appearance },
+      ...(autoTwoShot ? { cameraShot: 'two-shot' as const } : {}),
+      showCharacter: true,
+    });
+    onReplaySlide();
+  };
+
+  const applyTertiaryCharacter = (profile: CharacterProfile | null) => {
+    if (!profile) {
+      onUpdateSlide({
+        tertiaryCharacterId: undefined,
+        tertiaryArchetype: 'none',
+        tertiaryAppearance: undefined,
+        tertiaryAction: undefined,
+      });
+      onReplaySlide();
+      return;
+    }
+    onUpdateSlide({
+      tertiaryCharacterId: profile.id,
+      tertiaryArchetype: profile.archetype,
+      tertiaryAppearance: { ...profile.appearance },
+      tertiaryAction: slide.tertiaryAction || 'talk',
+      cameraShot: 'wide-stage',
+      showCharacter: true,
+    });
+    onReplaySlide();
+  };
+
+  const speakerSelect = (idSuffix: string) => (
+    <select
+      aria-label={`ជ្រើសអ្នកនិយាយ ${idSuffix}`}
+      value={speakerSelectValue}
+      onChange={(e) => handleSpeakerChange(e.target.value)}
+      className="w-full min-h-[40px] px-2.5 py-2 text-xs text-zinc-100 bg-[#0C0C10] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
+    >
+      <option value="__narrator__" className="bg-[#14141A]">
+        អ្នកនិទានរឿង (សំឡេងតែប៉ុណ្ណោះ)
+      </option>
+      {speakerOptionsExtra.map((opt) => (
+        <option key={opt.value} value={opt.value} className="bg-[#14141A]">
+          {opt.label}
+        </option>
+      ))}
+      {charactersList.map((ch) => (
+        <option key={`spk-${idSuffix}-${ch.id}`} value={ch.id} className="bg-[#14141A]">
+          {ch.name}
+        </option>
+      ))}
+      {charactersList.length === 0 && !primaryId && (
+        <option value="__primary__" className="bg-[#14141A]">
+          {slide.characterName?.trim() || 'តួអង្គទី១'}
+        </option>
+      )}
+    </select>
+  );
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -215,6 +438,25 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             <span>សំឡេង</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={onRegenerateSlideImage}
+          disabled={!onRegenerateSlideImage || Boolean(isRegeneratingImage)}
+          className="w-full min-h-[44px] px-3 py-2 text-xs font-medium text-zinc-100 bg-white/[0.06] hover:bg-white/[0.11] disabled:opacity-50 rounded-lg transition-colors inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 cursor-pointer"
+        >
+          {isRegeneratingImage ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+          ) : (
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+          )}
+          <span className="break-words">
+            {isRegeneratingImage ? 'កំពុងបង្កើតរូបឈុតនេះ...' : 'បង្កើតរូបឈុតនេះឡើងវិញ'}
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] text-zinc-300 break-words">
+            {providerLabel}
+          </span>
+        </button>
       </div>
 
       {/* Scrollable Inspector Content */}
@@ -373,74 +615,61 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 </label>
               </div>
 
-              {/* Locked Character Reference Quick Picker (4 Hotel Cast IDs) */}
-              <div className="space-y-1.5 pt-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300">
-                    <Lock className="w-3 h-3" />
-                    តួអង្គយោងទាំង ៤ (Locked Character ID)
+              {/* Cast picker: locked hotel cast ONLY when the current story
+                  actually contains it; otherwise this story's characters. */}
+              {charactersList.length === 0 ? (
+                <p className="p-3 rounded-lg bg-[#0C0C10] border border-white/[0.08] text-[11px] leading-relaxed text-zinc-300 break-words">
+                  មិនទាន់មានតួអង្គក្នុងរឿងនេះទេ។ ចុច Auto Generate ឬបន្ថែមតួអង្គក្នុង
+                  Production Studio សិន ទើបជ្រើសតួអង្គទី១ ទី២ ទី៣ និងអ្នកនិយាយបាន។
+                </p>
+              ) : (
+                <div className="space-y-1.5 pt-0.5">
+                  <span className="inline-flex flex-wrap items-center gap-1 text-[11px] font-medium text-amber-300">
+                    {hasHotelCast && <Lock className="w-3 h-3 shrink-0" />}
+                    {hasHotelCast
+                      ? 'តួអង្គយោងសណ្ឋាគារ (ចាក់សោអត្តសញ្ញាណ)'
+                      : 'តួអង្គទី១ ក្នុងរឿងនេះ'}
                   </span>
-                  {(slide.characterId || slide.characterAppearance?.id) && (
-                    <span className="text-[10px] font-mono text-zinc-400 truncate max-w-[140px]">
-                      {slide.characterId || slide.characterAppearance?.id}
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  {LOCKED_HOTEL_CHARACTERS.map((charProfile) => {
-                    const activeId = slide.characterId || slide.characterAppearance?.id;
-                    const isSelected = activeId === charProfile.id;
-                    const meta = CHARACTER_ARCHETYPES[charProfile.archetype];
-                    return (
-                      <button
-                        key={charProfile.id}
-                        type="button"
-                        onClick={() => {
-                          if (!settings.show3DCharacters) {
-                            onUpdateSettings({ show3DCharacters: true });
-                          }
-                          onUpdateSlide({
-                            characterId: charProfile.id,
-                            characterName: charProfile.name,
-                            characterArchetype: charProfile.archetype,
-                            characterAppearance: { ...charProfile.appearance },
-                            voiceName: meta.voiceName,
-                            voiceStyle: meta.style,
-                            showCharacter: true,
-                          });
-                        }}
-                        className={`flex items-center gap-2 p-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'border-amber-400/80 bg-amber-500/15 text-white'
-                            : 'border-white/[0.08] bg-[#0C0C10] text-zinc-300 hover:border-white/[0.22]'
-                        }`}
-                      >
-                        <div
-                          aria-hidden="true"
-                          className="w-9 h-9 rounded-md shrink-0 border border-white/10 flex items-center justify-center text-sm font-bold text-white"
-                          style={{ backgroundColor: charProfile.appearance?.primaryColor || '#B45309' }}
+                  <div className="flex flex-wrap gap-1.5">
+                    {(hasHotelCast ? hotelCharacters : charactersList).map((charProfile) => {
+                      const isSelected = primaryId === charProfile.id;
+                      return (
+                        <button
+                          key={charProfile.id}
+                          type="button"
+                          onClick={() => applyPrimaryCharacter(charProfile)}
+                          className={`flex items-center gap-2 min-h-[44px] max-w-full p-1.5 pr-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'border-amber-400/80 bg-amber-500/15 text-white'
+                              : 'border-white/[0.08] bg-[#0C0C10] text-zinc-300 hover:border-white/[0.22]'
+                          }`}
                         >
-                          {charProfile.name.slice(0, 1)}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-semibold truncate">
-                            {charProfile.name}
-                          </div>
-                          <div className="text-[9px] font-mono text-amber-300/85 truncate">
-                            {charProfile.id.replace('CHAR_', 'ID_')}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+                          <span
+                            aria-hidden="true"
+                            className="w-9 h-9 rounded-md shrink-0 border border-white/10 flex items-center justify-center text-sm font-bold text-white"
+                            style={{ backgroundColor: charProfile.appearance?.primaryColor || '#B45309' }}
+                          >
+                            {charProfile.name.slice(0, 1)}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold break-words">
+                              {charProfile.name}
+                            </span>
+                            <span className="block text-[10px] text-zinc-400 break-words">
+                              {CHARACTER_ARCHETYPES[charProfile.archetype].shortKm}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-1 gap-2.5">
                 <div className="space-y-1">
                   <label className="block text-[11px] text-zinc-400">
-                    រូបរាងតួអង្គ 3D (ភេទ និងវ័យ)
+                    កម្រិតខ្ពស់៖ រូបរាងតួអង្គទី១ (ភេទ និងវ័យ)
                   </label>
                   <select
                     value={slide.characterArchetype || 'narrator'}
@@ -503,16 +732,25 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       const needsPartner =
                         (nextShot === 'two-shot' || nextShot === 'over-shoulder') &&
                         (!slide.secondaryArchetype || slide.secondaryArchetype === 'none');
+                      const partnerProfile = needsPartner
+                        ? charactersList.find((c) => c.id !== primaryId)
+                        : undefined;
                       onUpdateSlide({
                         cameraShot: nextShot,
                         showCharacter: true,
                         ...(needsPartner
-                          ? {
-                              secondaryArchetype:
-                                slide.characterArchetype === 'female_young'
-                                  ? 'male_young'
-                                  : 'female_young',
-                            }
+                          ? partnerProfile
+                            ? {
+                                secondaryCharacterId: partnerProfile.id,
+                                secondaryArchetype: partnerProfile.archetype,
+                                secondaryAppearance: { ...partnerProfile.appearance },
+                              }
+                            : {
+                                secondaryArchetype:
+                                  slide.characterArchetype === 'female_young'
+                                    ? 'male_young'
+                                    : 'female_young',
+                              }
                           : {}),
                       });
                       onReplaySlide();
@@ -528,48 +766,50 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="block text-[11px] text-zinc-400">
                       តួអង្គទី២ រួមសម្ដែង (សម្រាប់ឈុតសន្ទនា ២នាក់)
                     </label>
-                    {(slide.secondaryCharacterId || slide.secondaryAppearance?.id) && (
-                      <span className="text-[10px] font-mono text-amber-300/80 truncate max-w-[120px]">
-                        {slide.secondaryCharacterId || slide.secondaryAppearance?.id}
+                    {secondaryCharacter && (
+                      <span className="text-[11px] text-amber-200 break-words">
+                        {secondaryCharacter.name}
                       </span>
                     )}
                   </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {LOCKED_HOTEL_CHARACTERS.map((charProfile) => {
-                      const activeSecId = slide.secondaryCharacterId || slide.secondaryAppearance?.id;
-                      const isSelected = activeSecId === charProfile.id;
-                      return (
+                  {charactersList.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => applySecondaryCharacter(null)}
+                        className={`min-h-[40px] max-w-full px-2.5 py-1.5 rounded border text-[11px] break-words transition-colors cursor-pointer ${
+                          !secondaryId && (!slide.secondaryArchetype || slide.secondaryArchetype === 'none')
+                            ? 'border-amber-400/80 bg-amber-500/15 text-amber-100 font-medium'
+                            : 'border-white/[0.08] bg-[#0C0C10] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        គ្មាន
+                      </button>
+                      {charactersList.map((charProfile) => (
                         <button
                           key={`sec-${charProfile.id}`}
                           type="button"
-                          title={`ភ្ជាប់ ${charProfile.name} (${charProfile.id}) ជាតួអង្គទី២`}
-                          onClick={() => {
-                            const autoTwoShot =
-                              slide.cameraShot !== 'two-shot' && slide.cameraShot !== 'over-shoulder';
-                            onUpdateSlide({
-                              secondaryCharacterId: charProfile.id,
-                              secondaryArchetype: charProfile.archetype,
-                              secondaryAppearance: { ...charProfile.appearance },
-                              ...(autoTwoShot ? { cameraShot: 'two-shot' } : {}),
-                              showCharacter: true,
-                            });
-                            onReplaySlide();
-                          }}
-                          className={`px-1.5 py-1 rounded border text-[10px] truncate transition-colors cursor-pointer ${
-                            isSelected
+                          title={`ភ្ជាប់ ${charProfile.name} ជាតួអង្គទី២`}
+                          onClick={() => applySecondaryCharacter(charProfile)}
+                          className={`min-h-[40px] max-w-full px-2.5 py-1.5 rounded border text-[11px] break-words transition-colors cursor-pointer ${
+                            secondaryId === charProfile.id
                               ? 'border-amber-400/80 bg-amber-500/15 text-amber-100 font-medium'
                               : 'border-white/[0.08] bg-[#0C0C10] text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           {charProfile.name}
                         </button>
-                      );
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-zinc-400 break-words">
+                      គ្មានតួអង្គឱ្យជ្រើសទេ — បន្ថែមតួអង្គក្នុង Production Studio សិន។
+                    </p>
+                  )}
                   <select
                     value={slide.secondaryArchetype || 'none'}
                     onChange={(e) => {
@@ -587,10 +827,11 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       });
                       onReplaySlide();
                     }}
-                    className="w-full px-2.5 py-2 text-xs text-zinc-100 bg-[#0C0C10] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
+                    aria-label="កម្រិតខ្ពស់៖ រូបរាងតួអង្គទី២"
+                    className="w-full min-h-[40px] px-2.5 py-2 text-xs text-zinc-100 bg-[#0C0C10] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
                   >
                     <option value="none" className="bg-[#14141A]">
-                      គ្មាន (សម្ដែងតែម្នាក់)
+                      កម្រិតខ្ពស់៖ គ្មានតួអង្គទី២ (សម្ដែងតែម្នាក់)
                     </option>
                     {(Object.keys(CHARACTER_ARCHETYPES) as CharacterArchetype[]).map((key) => (
                       <option key={key} value={key} className="bg-[#14141A]">
@@ -600,150 +841,121 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                   </select>
                 </div>
 
-                {/* 3rd Visible Character Quick Picker (3-Actor Scenes e.g. Scenes 04, 07, 12, 13) */}
+                {/* 3rd visible character from the current story cast */}
                 <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="block text-[11px] text-zinc-400">
-                      តួអង្គទី៣ រួមឈុត (Group Scene 3 នាក់)
+                      តួអង្គទី៣ រួមឈុត (ឈុត ៣ នាក់)
                     </label>
+                    {tertiaryCharacter && (
+                      <span className="text-[11px] text-amber-200 break-words">
+                        {tertiaryCharacter.name}
+                      </span>
+                    )}
                     {(slide.tertiaryCharacterId || slide.tertiaryArchetype) &&
                       slide.tertiaryArchetype !== 'none' && (
                         <button
                           type="button"
-                          onClick={() => {
-                            onUpdateSlide({
-                              tertiaryCharacterId: undefined,
-                              tertiaryArchetype: 'none',
-                              tertiaryAppearance: undefined,
-                              tertiaryAction: undefined,
-                            });
-                            onReplaySlide();
-                          }}
-                          className="text-[10px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                          onClick={() => applyTertiaryCharacter(null)}
+                          className="min-h-[40px] px-2 text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer"
                         >
                           ដកចេញ
                         </button>
                       )}
                   </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {LOCKED_HOTEL_CHARACTERS.map((charProfile) => {
-                      const activeTertId =
-                        slide.tertiaryCharacterId || slide.tertiaryAppearance?.id;
-                      const isSelected = activeTertId === charProfile.id;
-                      return (
+                  {charactersList.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => applyTertiaryCharacter(null)}
+                        className={`min-h-[40px] max-w-full px-2.5 py-1.5 rounded border text-[11px] break-words transition-colors cursor-pointer ${
+                          !tertiaryId && (!slide.tertiaryArchetype || slide.tertiaryArchetype === 'none')
+                            ? 'border-amber-400/80 bg-amber-500/15 text-amber-100 font-medium'
+                            : 'border-white/[0.08] bg-[#0C0C10] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        គ្មាន
+                      </button>
+                      {charactersList.map((charProfile) => (
                         <button
                           key={`tert-${charProfile.id}`}
                           type="button"
-                          title={`ភ្ជាប់ ${charProfile.name} (${charProfile.id}) ជាតួអង្គទី៣`}
-                          onClick={() => {
-                            onUpdateSlide({
-                              tertiaryCharacterId: charProfile.id,
-                              tertiaryArchetype: charProfile.archetype,
-                              tertiaryAppearance: { ...charProfile.appearance },
-                              tertiaryAction: slide.tertiaryAction || 'talk',
-                              cameraShot: 'wide-stage',
-                              showCharacter: true,
-                            });
-                            onReplaySlide();
-                          }}
-                          className={`px-1.5 py-1 rounded border text-[10px] truncate transition-colors cursor-pointer ${
-                            isSelected
+                          title={`ភ្ជាប់ ${charProfile.name} ជាតួអង្គទី៣`}
+                          onClick={() => applyTertiaryCharacter(charProfile)}
+                          className={`min-h-[40px] max-w-full px-2.5 py-1.5 rounded border text-[11px] break-words transition-colors cursor-pointer ${
+                            tertiaryId === charProfile.id
                               ? 'border-amber-400/80 bg-amber-500/15 text-amber-100 font-medium'
                               : 'border-white/[0.08] bg-[#0C0C10] text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           {charProfile.name}
                         </button>
-                      );
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-zinc-400 break-words">
+                      គ្មានតួអង្គឱ្យជ្រើសទេ — បន្ថែមតួអង្គក្នុង Production Studio សិន។
+                    </p>
+                  )}
                 </div>
 
-                {/* Speaker vs Visible Actor Separation & Audio-Only Narrator Rule */}
+                {/* Speaker is the single source for lip-sync: narrator is
+                    audio-only, a character speaker lip-syncs as that character. */}
                 <div className="space-y-2 pt-2 border-t border-white/[0.06]">
                   <span className="block text-[11px] font-medium text-zinc-300">
-                    តួនាទីសំឡេងនិយាយ & Lip-Sync
+                    អ្នកនិយាយ និងការធ្វើមាត់តាមសំឡេង
                   </span>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
-                        onUpdateSlide({
-                          speakerRole: 'character',
-                          speakerCharacterId:
-                            slide.speakerCharacterId ||
-                            slide.characterId ||
-                            slide.characterAppearance?.id,
-                        })
+                        handleSpeakerChange(speakerCharacter?.id || primaryId || '__primary__')
                       }
-                      className={`py-1.5 px-2 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
-                        slide.speakerRole !== 'narrator'
+                      className={`flex-1 min-w-[140px] min-h-[40px] py-1.5 px-2 text-[11px] font-medium rounded-md border break-words transition-colors cursor-pointer ${
+                        !isNarrator
                           ? 'bg-rose-600/20 border-rose-500/70 text-rose-200'
                           : 'bg-[#0C0C10] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      តួអង្គនិយាយ (Lip-Sync)
+                      {isNarrator
+                        ? 'តួអង្គនិយាយ (ធ្វើមាត់តាមសំឡេង)'
+                        : `${speakerDisplayName} និយាយ (ធ្វើមាត់តាមសំឡេង)`}
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateSlide({
-                          speakerRole: 'narrator',
-                          speakerCharacterId: undefined,
-                        })
-                      }
-                      className={`py-1.5 px-2 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
-                        slide.speakerRole === 'narrator'
+                      onClick={() => handleSpeakerChange('__narrator__')}
+                      className={`flex-1 min-w-[140px] min-h-[40px] py-1.5 px-2 text-[11px] font-medium rounded-md border break-words transition-colors cursor-pointer ${
+                        isNarrator
                           ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
                           : 'bg-[#0C0C10] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      និទានរឿង (Audio Only)
+                      អ្នកនិទានរឿង (សំឡេងតែប៉ុណ្ណោះ)
                     </button>
                   </div>
 
-                  {slide.speakerRole !== 'narrator' && (
-                    <div className="space-y-1">
-                      <label className="block text-[10px] text-zinc-400">
-                        ជ្រើសតួអង្គដែលនិយាយ Lip-Sync ក្នុងឈុតនេះ
-                      </label>
-                      <select
-                        value={
-                          slide.speakerCharacterId ||
-                          slide.characterId ||
-                          slide.characterAppearance?.id ||
-                          ''
-                        }
-                        onChange={(e) =>
-                          onUpdateSlide({
-                            speakerRole: 'character',
-                            speakerCharacterId: e.target.value || undefined,
-                          })
-                        }
-                        className="w-full px-2.5 py-1.5 text-xs text-zinc-100 bg-[#0C0C10] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
-                      >
-                        <option value="" className="bg-[#14141A]">
-                          តួអង្គទី១ ({slide.characterName || 'Primary'})
-                        </option>
-                        {LOCKED_HOTEL_CHARACTERS.map((ch) => (
-                          <option key={`spk-${ch.id}`} value={ch.id} className="bg-[#14141A]">
-                            {ch.name} ({ch.id})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  <div className="space-y-1">
+                    <label className="block text-[11px] text-zinc-400">
+                      ជ្រើសអ្នកនិយាយក្នុងឈុតនេះ
+                    </label>
+                    {speakerSelect('motion')}
+                    <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
+                      {isNarrator
+                        ? 'អ្នកនិទានរឿងនិយាយជាសំឡេងតែប៉ុណ្ណោះ — គ្មានតួអង្គណាធ្វើមាត់តាមសំឡេងទេ។'
+                        : `«${speakerDisplayName}» ជាអ្នកនិយាយ និងធ្វើមាត់តាមសំឡេងក្នុងឈុតនេះ។`}
+                    </p>
+                  </div>
 
-                  <label className="flex items-center gap-2 text-[11px] text-zinc-400 cursor-pointer select-none pt-0.5">
+                  <label className="flex flex-wrap items-center gap-2 min-h-[40px] text-[11px] text-zinc-400 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={Boolean(slide.showNarratorCharacter)}
                       onChange={(e) =>
                         onUpdateSlide({ showNarratorCharacter: e.target.checked })
                       }
-                      className="accent-rose-600 w-3.5 h-3.5"
+                      className="accent-rose-600 w-4 h-4 shrink-0"
                     />
-                    <span>បង្ហាញតួអង្គអ្នកនិទានរឿង 3D (បិទតាមលំនាំដើម)</span>
+                    <span className="break-words">បង្ហាញតួអង្គអ្នកនិទានរឿង 3D (បិទតាមលំនាំដើម)</span>
                   </label>
                 </div>
               </div>
@@ -989,7 +1201,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-zinc-200">
-                  សំឡេងនិយាយជាភាសាខ្មែរ (Voiceover)
+                  សំឡេងនិយាយជាភាសាខ្មែរ
                 </span>
                 <span className="font-mono-tabular text-[11px] text-zinc-400">
                   {storyNarrationDuration
@@ -999,9 +1211,60 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
               </div>
 
               <div className="space-y-2.5">
+                {/* Speaker: derived from speakerRole + speakerCharacterId,
+                    never from the visible primary actor's name. */}
                 <div className="space-y-1">
                   <label className="block text-xs text-zinc-400">
-                    ភេទ និងវ័យតួអង្គ (បែងចែកសំឡេងស្វ័យប្រវត្តិ)
+                    អ្នកនិយាយក្នុងឈុតនេះ
+                  </label>
+                  {speakerSelect('voice')}
+                  <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
+                    {isNarrator
+                      ? 'អ្នកនិទានរឿងនិយាយជាសំឡេងតែប៉ុណ្ណោះ — គ្មានតួអង្គណាធ្វើមាត់តាមសំឡេងទេ។'
+                      : `«${speakerDisplayName}» ជាអ្នកនិយាយ និងធ្វើមាត់តាមសំឡេងក្នុងឈុតនេះ។`}
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs text-zinc-400">
+                    ឈ្មោះអ្នកនិយាយ
+                  </label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={speakerDisplayName}
+                    aria-label="ឈ្មោះអ្នកនិយាយ"
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs text-zinc-100 bg-[#0C0C10] border border-white/[0.08] rounded-lg"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs text-zinc-400">
+                    សំឡេងខ្មែរ
+                  </label>
+                  <select
+                    value={effectiveVoiceChoice}
+                    onChange={(e) => handleVoiceChoiceChange(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs text-zinc-100 bg-[#14141A] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
+                  >
+                    {VOICE_CHOICES.map((choice) => (
+                      <option key={choice.value} value={choice.value} className="bg-[#14141A]">
+                        {choice.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
+                    {effectiveVoiceChoice === 'auto'
+                      ? `ស្វ័យប្រវត្តិតាមអ្នកនិយាយ៖ ${speakerDisplayName}`
+                      : effectiveVoiceChoice === 'km-KH-PisethNeural'
+                        ? 'ប្រើសំឡេងបុរស ពិសិដ្ឋ សម្រាប់ឈុតនេះ។'
+                        : 'ប្រើសំឡេងស្ត្រី ស្រីមុំ សម្រាប់ឈុតនេះ។'}
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs text-zinc-400">
+                    កម្រិតខ្ពស់៖ ភេទ និងវ័យតួអង្គទី១ (សម្រាប់សំឡេងស្វ័យប្រវត្តិ)
                   </label>
                   <select
                     value={slide.characterArchetype || 'narrator'}
@@ -1014,7 +1277,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                         voiceStyle: meta.style,
                       });
                     }}
-                    className="w-full px-3 py-2 text-xs text-zinc-100 bg-[#14141A] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs text-zinc-100 bg-[#14141A] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500 cursor-pointer"
                   >
                     {(Object.keys(CHARACTER_ARCHETYPES) as CharacterArchetype[]).map((key) => (
                       <option key={key} value={key} className="bg-[#14141A]">
@@ -1026,15 +1289,25 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
 
                 <div className="space-y-1">
                   <label className="block text-xs text-zinc-400">
-                    ឈ្មោះតួអង្គក្នុងស្លាយនេះ
+                    ឈ្មោះតួអង្គទី១ ដែលបង្ហាញក្នុងឈុត (ដាច់ពីអ្នកនិយាយ)
                   </label>
-                  <input
-                    type="text"
-                    value={slide.characterName || ''}
-                    onChange={(e) => onUpdateSlide({ characterName: e.target.value })}
-                    placeholder="ឧ. អ្នកនិទានរឿង, គ្រូបង្រៀន, សុខា, លោកតា"
-                    className="w-full px-3 py-1.5 text-xs text-zinc-100 bg-[#14141A] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500"
-                  />
+                  {primaryCharacter ? (
+                    <input
+                      type="text"
+                      readOnly
+                      value={primaryCharacter.name}
+                      aria-label="ឈ្មោះតួអង្គទី១ ដែលបង្ហាញក្នុងឈុត"
+                      className="w-full min-h-[40px] px-3 py-1.5 text-xs text-zinc-100 bg-[#0C0C10] border border-white/[0.08] rounded-lg"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={slide.characterName || ''}
+                      onChange={(e) => onUpdateSlide({ characterName: e.target.value })}
+                      placeholder="ឧ. គ្រូបង្រៀន, សុខា, លោកតា"
+                      className="w-full min-h-[40px] px-3 py-1.5 text-xs text-zinc-100 bg-[#14141A] border border-white/[0.1] rounded-lg focus:outline-none focus:border-rose-500"
+                    />
+                  )}
                 </div>
               </div>
 

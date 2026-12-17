@@ -910,10 +910,14 @@ export function renderVideoFrame(params: RenderFrameParams) {
   // ai3d mode must NEVER fall back to the photorealistic bundled photo
   // (user: «ចេញចឹងមិនមាន 3D»): while the AI 3D image is generating, or if
   // generation fails, show the procedural 3D world instead.
+  // Audit fix 2026-12-18: the visual toggle flipped only its label because
+  // a generated scene image suppressed the 3D world in BOTH modes.
+  // 'procedural3d' must show the 3D character stage even when a scene
+  // image exists; 'ai3d' shows the image, with 3D only as fallback.
   const useFull3DWorld =
     wants3DStudio &&
-    !slide.customImageUrl &&
-    slide.sceneId !== 'pitch-black';
+    slide.sceneId !== 'pitch-black' &&
+    (visualMode === 'procedural3d' || !slide.customImageUrl);
 
   let renderedFull3D = false;
   if (useFull3DWorld) {
@@ -936,7 +940,6 @@ export function renderVideoFrame(params: RenderFrameParams) {
 
   const wants3D =
     visualMode === 'procedural3d' &&
-    !slide.customImageUrl &&
     wants3DStudio &&
     (slide.showCharacter !== undefined ? slide.showCharacter : !slide.isTitleCard) &&
     (slide.characterAction || 'talk') !== 'none';
@@ -1006,8 +1009,8 @@ export function renderVideoFrame(params: RenderFrameParams) {
     );
   }
 
-  // Slide animated Khmer typography
-  drawSlideTypography(
+  // Slide animated Khmer typography (subtitle toggle in player)
+  if (settings.showSubtitles !== false) drawSlideTypography(
     ctx,
     width,
     height,

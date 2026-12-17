@@ -4654,7 +4654,7 @@ export class Character3DRenderer {
 
       this.renderer.setSize(size, size, false);
       this.camera.aspect = 1;
-      this.camera.fov = 28;
+      this.camera.fov = 34;
 
       const isChild = archetype === 'child';
       const isGiant = archetype === 'monster_giant';
@@ -4693,8 +4693,8 @@ export class Character3DRenderer {
         phaseOffset: 0,
       });
 
-      this.camera.position.set(0.08, headH - 0.14, isGiant ? 2.35 : isChild ? 1.48 : 1.72);
-      SCRATCH_LOOK_AT.set(0, headH - 0.24, 0);
+      this.camera.position.set(0.08, headH - 0.05, isGiant ? 3.4 : isChild ? 2.2 : 2.75);
+      SCRATCH_LOOK_AT.set(0, headH - 0.42, 0);
       this.camera.lookAt(SCRATCH_LOOK_AT);
       this.camera.updateProjectionMatrix();
 

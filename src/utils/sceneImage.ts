@@ -29,8 +29,8 @@ export function currentSceneImageMode(): SceneImageMode {
 // existing cartoon/free slide regenerate in the human-like style once a
 // key is present. User uploads are never replaced.
 const SCENE_IMAGE_PROMPT_VERSION: Record<SceneImageMode, string> = {
-  'gemini-human': 'gemini-human-v5',
-  'free-cartoon': 'free-no-key-v4',
+  'gemini-human': 'gemini-human-v6-wide',
+  'free-cartoon': 'free-no-key-v5-wide',
 };
 
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
@@ -80,14 +80,19 @@ const ACTION_DIRECTION: Record<string, string> = {
 };
 
 // Rotate framing so consecutive slides never look like the same shot.
+// Retest 2026-12-18: free fallback rendered close-up portraits with the
+// environment/props invisible. Every framing is now wide/medium-wide,
+// environment-dominant, explicitly anti-portrait.
 const FRAMING_CYCLE = [
-  'wide establishing shot showing the full environment with the characters inside it',
-  'medium two-shot at eye level, characters interacting in the foreground',
-  'over-the-shoulder shot toward the main character, background in soft depth',
-  'low-angle cinematic shot making the moment feel dramatic',
-  'close-up on the main character face and hands, environment blurred behind',
-  'high-angle shot looking down into the scene, rich environment detail',
+  'WIDE SHOT, NOT a close-up portrait: full scene visible, environment dominant, characters full upper body small in frame',
+  'MEDIUM-WIDE shot, NOT a portrait: characters waist-up inside the full location, background sharp and detailed',
+  'WIDE two-shot at eye level, NOT a close-up: both characters and the whole place visible',
+  'WIDE low-angle cinematic shot, NOT a portrait: full bodies and environment, face small in frame',
+  'WIDE high-angle shot looking into the scene, NOT a close-up: rich environment detail around the characters',
+  'MEDIUM-WIDE tracking shot, NOT a portrait: action, props and background all clearly visible',
 ];
+const WIDE_SHOT_RULE =
+  'FRAMING RULE: WIDE SHOT, NOT a close-up portrait, medium-wide cinematic shot showing the action and background, full upper body visible, face small in frame — never a headshot, never blurred empty background. ';
 
 export function slideImagePromptKey(
   slide: SlideItem,
@@ -247,11 +252,19 @@ export function mustShowClause(
       subjects.push(prof ? `${other} (${ARCHETYPE_PERSON[prof.archetype] || 'a Cambodian person'})` : other);
     }
   }
-  const props = PROP_TERMS.filter(([re]) => re.test(slide.text)).map(([, en]) => en);
-  const bits = [...subjects, ...props];
-  if (bits.length === 0) return '';
+  let props = PROP_TERMS.filter(([re]) => re.test(slide.text)).map(([, en]) => en);
+  if (props.some((x) => x.includes('BLUE umbrella'))) props = props.filter((x) => x !== 'an umbrella held overhead');
+  const profile = (bible?.characters || []).find((c) => c.id === slide.characterId);
+  const clothing = profile
+    ? `wearing ${profile.clothing} (main colour ${profile.appearance?.primaryColor || 'dark'})`
+    : '';
+  // Location/props FIRST: the free model weights early tokens most, and
+  // subject-first prompts collapsed into portraits (retest 2026-12-18).
+  const bits = [...props, ...subjects.map((s) => (clothing ? `${s}, ${clothing}` : s))];
+  if (bits.length === 0) return WIDE_SHOT_RULE;
   return (
-    `MUST SHOW (all of these clearly visible, nothing substituted): ${bits.join('; ')}. ` +
+    WIDE_SHOT_RULE +
+    `MUST SHOW THE FULL SCENE (location, props and action clearly visible, nothing substituted): ${bits.join('; ')}. ` +
     (animal ? '' : 'The main subject is a HUMAN person — never an animal, never a goat/horse/cow. ')
   );
 }
@@ -399,19 +412,23 @@ export function freeImagePrompt(prompt: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   const humanLike = /photorealistic|real human/i.test(cleaned);
+  const wide =
+    'WIDE SHOT of the full scene, NOT a close-up portrait, face small in frame, ' +
+    'environment and props dominant and sharp. ';
   const head = humanLike
     ? 'Photorealistic cinematic film still, real human people with natural skin and hair ' +
       '(realistic animals stay animals), Cambodian setting, cinematic lighting, ' +
-      'NOT cartoon, NOT Pixar, no text, no watermark. '
+      'NOT cartoon, NOT Pixar, no text, no watermark. ' + wide
     : 'Pixar DreamWorks 3D cartoon animation film still, stylized 3D rendered characters, ' +
-      'expressive eyes, cinematic lighting, NOT photorealistic, NOT live-action, no text, no watermark. ';
-  const markers = ['MUST SHOW', 'The main character is', 'Exact action', 'No people in frame', 'LOCKED CHARACTER IDENTITY'];
+      'expressive eyes, cinematic lighting, NOT photorealistic, NOT live-action, no text, no watermark. ' + wide;
+  const markers = ['FRAMING RULE', 'MUST SHOW', 'The main character is', 'Exact action', 'No people in frame', 'LOCKED CHARACTER IDENTITY'];
   let start = -1;
   for (const marker of markers) {
     const idx = cleaned.indexOf(marker);
     if (idx >= 0 && (start < 0 || idx < start)) start = idx;
   }
   let body = start >= 0 ? cleaned.slice(start) : cleaned;
+  body = body.replace(/FRAMING RULE:[^.]*\. /, '');
   body = body
     .replace(/LOCKED CHARACTER IDENTITY[\s\S]*?(?=Authentic Cambodian)/, '')
     .replace('Locked characters (same exact people in every scene, never redesign):', 'Characters:')

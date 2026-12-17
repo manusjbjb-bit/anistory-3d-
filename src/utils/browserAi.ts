@@ -12,6 +12,12 @@
  * Khmer speech uses the user's public Edge-voice gateway (Piseth/Sreymom).
  */
 
+import {
+  dedupeLocations,
+  inferSceneIdFromLocationText,
+  normalizeSlideSpeakers,
+} from './auditFixes';
+
 const KHMER_VOICE_GATEWAY_TTS_URL = 'https://khmer-voice.fastapicloud.dev/tts';
 
 export class BrowserAiError extends Error {
@@ -1440,36 +1446,70 @@ function mergeGeminiEnrichment(
     });
   }
 
-  // Locations: Gemini's richer descriptions first, local ones not duplicated.
+  // Locations: Gemini + local candidates are deduped below to one per
+  // distinct scene place actually used by the slides. Each Gemini
+  // location is mapped to its real sceneId — by matching its id to a
+  // local slide's production.locationId, by the Gemini slide that
+  // references it (same sceneNumber as the local slide), or by place
+  // keywords in its id/name. NEVER default to the first local scene:
+  // that stamped every Gemini location as e.g. market-street and kept
+  // both sets (6 locations for the 3-scene Dara script).
   const localLocations = Array.isArray(local.locations) ? local.locations.map(asRecord) : [];
   const geminiLocations = Array.isArray(gemini.locations)
     ? gemini.locations.map(asRecord)
     : [];
-  const mergedLocations: Array<Record<string, unknown>> = [];
-  const sceneIdByLocationId = new Map<string, string>();
+  const sceneIdByLocalLocationId = new Map<string, string>();
   for (const ls of localSlides) {
     const locId = cleanStr(asRecord(ls.production).locationId, 80);
-    if (locId && cleanStr(ls.sceneId, 80)) sceneIdByLocationId.set(locId, cleanStr(ls.sceneId, 80));
+    if (locId && cleanStr(ls.sceneId, 80)) {
+      sceneIdByLocalLocationId.set(locId, cleanStr(ls.sceneId, 80));
+    }
   }
+  for (const ll of localLocations) {
+    const locId = cleanStr(ll.id, 80);
+    if (locId && cleanStr(ll.sceneId, 80) && !sceneIdByLocalLocationId.has(locId)) {
+      sceneIdByLocalLocationId.set(locId, cleanStr(ll.sceneId, 80));
+    }
+  }
+  const sceneIdByGeminiLocationId = new Map<string, string>();
+  const sceneIdByGeminiLocationName = new Map<string, string>();
+  localSlides.forEach((ls, idx) => {
+    const gs =
+      geminiSlides.find((g) => Number(g.sceneNumber) === idx + 1) || geminiSlides[idx];
+    const localSceneId = cleanStr(ls.sceneId, 80);
+    if (!gs || !localSceneId) return;
+    const gsLocationId = cleanStr(gs.locationId, 80);
+    if (gsLocationId && !sceneIdByGeminiLocationId.has(gsLocationId)) {
+      sceneIdByGeminiLocationId.set(gsLocationId, localSceneId);
+    }
+    const gsLocationName = cleanStr(gs.location, 300).toLowerCase();
+    if (gsLocationName && !sceneIdByGeminiLocationName.has(gsLocationName)) {
+      sceneIdByGeminiLocationName.set(gsLocationName, localSceneId);
+    }
+  });
+  const geminiLocationIds = new Set<string>();
+  const candidateLocations: Array<Record<string, unknown>> = [];
   for (const gl of geminiLocations) {
     const id = cleanStr(gl.id, 80);
     const name = cleanStr(gl.name, 200);
-    if (!id || !name || mergedLocations.some((l) => cleanStr(l.id) === id)) continue;
-    mergedLocations.push({
+    if (!id || !name) continue;
+    geminiLocationIds.add(id);
+    candidateLocations.push({
       id,
       name,
-      sceneId: sceneIdByLocationId.get(id) || cleanStr(localLocations[0]?.sceneId, 80) || 'khmer-village',
+      sceneId:
+        sceneIdByLocalLocationId.get(id) ||
+        sceneIdByGeminiLocationId.get(id) ||
+        inferSceneIdFromLocationText(`${id} ${name}`) ||
+        sceneIdByGeminiLocationName.get(name.toLowerCase()) ||
+        '',
       description: cleanStr(gl.description, 1200),
       visualElements: cleanStrArray(gl.visualElements, 10, 160),
       lighting: 'Cinematic natural light matching the script time of day',
       atmosphere: 'Photorealistic Cambodian detail, believable depth',
     });
   }
-  for (const ll of localLocations) {
-    if (!mergedLocations.some((l) => cleanStr(l.id) === cleanStr(ll.id))) {
-      mergedLocations.push({ ...ll });
-    }
-  }
+  for (const ll of localLocations) candidateLocations.push({ ...ll });
 
   // Slides: same count/order/text as local; Gemini production data merged in.
   const mergedSlides = localSlides.map((ls, idx) => {
@@ -1517,6 +1557,44 @@ function mergeGeminiEnrichment(
     return { ...ls, production };
   });
 
+  // Dedupe to the locations the merged slides actually use (Dara: market,
+  // wooden house, school — 3, not 6), rewrite every slide's
+  // production.locationId to the kept loc_<sceneId>, and normalize
+  // speakers so narration never carries a character speaker.
+  const { locations: mergedLocations, idMap: locationIdMap } = dedupeLocations(
+    candidateLocations,
+    mergedSlides
+  );
+  const keptLocationById = new Map(mergedLocations.map((l) => [l.id, l]));
+  const finalSlides = normalizeSlideSpeakers(
+    mergedSlides.map((slide) => {
+      const production = asRecord(slide.production);
+      const oldLocationId = cleanStr(production.locationId, 80);
+      const slideSceneId = cleanStr(asRecord(slide).sceneId, 80);
+      const keptId =
+        locationIdMap[oldLocationId] ||
+        (slideSceneId && keptLocationById.has(`loc_${slideSceneId}`)
+          ? `loc_${slideSceneId}`
+          : mergedLocations[0]?.id || oldLocationId);
+      const kept = keptLocationById.get(keptId);
+      return {
+        ...slide,
+        // An explicit Gemini place that clearly is a different scene
+        // (school vs home) also moves the slide's background sceneId so
+        // scene and location never disagree.
+        ...(kept && geminiLocationIds.has(oldLocationId) && kept.sceneId
+          ? { sceneId: kept.sceneId }
+          : {}),
+        production: {
+          ...production,
+          locationId: keptId,
+          location: kept?.name || cleanStr(production.location, 300),
+        },
+      };
+    }),
+    mergedChars
+  );
+
   const genre = cleanStr(gemini.detectedGenre);
   const mood = cleanStr(gemini.recommendedAmbientMood);
   return {
@@ -1526,7 +1604,7 @@ function mergeGeminiEnrichment(
     recommendedAmbientMood: VALID_MOODS.has(mood) ? mood : local.recommendedAmbientMood,
     characters: mergedChars,
     locations: mergedLocations,
-    slides: mergedSlides,
+    slides: finalSlides,
     fallbackUsed: false,
     analyzer: 'gemini',
   };
@@ -1688,7 +1766,10 @@ export function runCharacterCheck(
   return {
     ...analysis,
     characters,
-    slides: fixedSlides,
+    // Speaker normalization last: narration (no quote marks) is always
+    // the narrator, never a character — even after the ID repair above
+    // re-pointed a dangling speaker at the visible primary.
+    slides: normalizeSlideSpeakers(fixedSlides, characters),
     characterCheck: { found, autoRegistered, repairedIds: repaired },
     characterCheckText: checkText,
   };
