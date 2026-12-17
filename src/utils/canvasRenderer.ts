@@ -1,4 +1,5 @@
 import type {
+  CameraMotionType,
   CameraShotType,
   ColorGradeType,
   ProjectSettings,
@@ -118,7 +119,8 @@ function drawBackgroundScene(
   globalTime: number,
   images: Map<string, HTMLImageElement>,
   alpha = 1,
-  offsetX = 0
+  offsetX = 0,
+  slideIndex = 0
 ) {
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -315,38 +317,72 @@ function drawBackgroundScene(
   let panY = 0;
   let rot = 0;
 
-  switch (slide.cameraMotion) {
+  // Action-matched cinematic motion: the camera move follows what the
+  // character is doing in this exact scene, and direction alternates per
+  // slide so consecutive scenes never move the same way.
+  const action = slide.characterAction || 'talk';
+  const dir = slideIndex % 2 === 0 ? 1 : -1;
+  const moveText = `${slide.production?.cameraMovement || ''} ${slide.production?.cameraAngle || ''}`.toLowerCase();
+  let motion: CameraMotionType = slide.cameraMotion;
+  if (/orbit|arc|track|follow/.test(moveText)) motion = dir > 0 ? 'pan-right' : 'pan-left';
+  else if (/push|dolly in|zoom in|close/.test(moveText)) motion = 'zoom-in';
+  else if (/pull|dolly out|zoom out|reveal|wide/.test(moveText)) motion = 'zoom-out';
+  else if (action === 'run' || action === 'walk') motion = dir > 0 ? 'pan-right' : 'pan-left';
+  else if (action === 'knock' || action === 'scared') motion = 'horror-shake';
+  else if (action === 'sleep' || action === 'sad' || action === 'cry') motion = 'drift';
+  else if (motion === 'static') motion = dir > 0 ? 'zoom-in' : 'pan-left';
+
+  switch (motion) {
     case 'zoom-in':
-      scale = 1.04 + p * 0.14;
+      scale = 1.05 + p * 0.2;
+      panX = dir * (p - 0.5) * width * 0.03;
+      panY = -p * height * 0.02;
       break;
     case 'zoom-out':
-      scale = 1.18 - p * 0.13;
+      scale = 1.26 - p * 0.2;
+      panX = dir * (0.5 - p) * width * 0.03;
       break;
     case 'pan-left':
-      scale = 1.14;
-      panX = (0.5 - p) * width * 0.08;
+      scale = 1.18;
+      panX = (0.5 - p) * width * 0.11;
+      panY = Math.sin(p * Math.PI) * height * 0.015;
       break;
     case 'pan-right':
-      scale = 1.14;
-      panX = (p - 0.5) * width * 0.08;
+      scale = 1.18;
+      panX = (p - 0.5) * width * 0.11;
+      panY = Math.sin(p * Math.PI) * height * 0.015;
       break;
     case 'drift':
-      scale = 1.1;
-      panX = Math.sin(globalTime * 0.55) * width * 0.018;
-      panY = Math.cos(globalTime * 0.42) * height * 0.015;
+      scale = 1.12 + p * 0.05;
+      panX = Math.sin(globalTime * 0.5) * width * 0.022;
+      panY = Math.cos(globalTime * 0.38) * height * 0.02 + p * height * 0.015;
       break;
     case 'horror-shake': {
-      scale = 1.12 + p * 0.06;
-      const shakePower = 1 - Math.min(1, progress * 0.65);
+      scale = 1.14 + p * 0.1;
+      const shakePower = 1 - Math.min(1, progress * 0.6);
       panX = Math.sin(globalTime * 46) * 7.5 * shakePower;
       panY = Math.cos(globalTime * 53) * 5.5 * shakePower;
       rot = Math.sin(globalTime * 31) * 0.008 * shakePower;
       break;
     }
-    case 'static':
     default:
-      scale = 1.02;
+      scale = 1.06 + p * 0.06;
       break;
+  }
+
+  // Living-frame life for AI 3D stills: gentle handheld breathing + action bob
+  // so the generated scene feels like animation, not a frozen photo.
+  if (slide.customImageUrl) {
+    scale *= 1.04;
+    panX += Math.sin(globalTime * 0.9 + slideIndex) * width * 0.006;
+    panY += Math.cos(globalTime * 0.7 + slideIndex * 1.7) * height * 0.006;
+    if (action === 'run' || action === 'walk') {
+      panY += Math.abs(Math.sin(globalTime * (action === 'run' ? 7 : 4.5))) * height * 0.012;
+      rot += Math.sin(globalTime * (action === 'run' ? 7 : 4.5)) * 0.004;
+    }
+    if (action === 'talk' || action === 'explain' || action === 'laugh') {
+      scale *= 1 + Math.sin(globalTime * 1.6) * 0.004;
+    }
   }
 
   // Cover-fit calculation
@@ -367,7 +403,22 @@ function drawBackgroundScene(
   if (rot !== 0) ctx.rotate(rot);
   ctx.scale(scale, scale);
   ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
 
+  // Slow cinematic light sweep across AI stills (depth/life, not a flat photo)
+  if (slide.customImageUrl) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const sweepX = ((progress * 1.4 + slideIndex * 0.23) % 1.4 - 0.2) * width;
+    const sweep = ctx.createLinearGradient(sweepX - width * 0.25, 0, sweepX + width * 0.25, height);
+    sweep.addColorStop(0, 'rgba(255,240,214,0)');
+    sweep.addColorStop(0.5, 'rgba(255,240,214,0.07)');
+    sweep.addColorStop(1, 'rgba(255,240,214,0)');
+    ctx.fillStyle = sweep;
+    ctx.fillRect(offsetX, 0, width, height);
+    ctx.restore();
+  }
+  ctx.save();
   ctx.restore();
 }
 
@@ -826,9 +877,17 @@ export function renderVideoFrame(params: RenderFrameParams) {
 
   const wants3DStudio = settings.show3DCharacters !== false && Boolean(character3D);
 
-  // ALWAYS render Full-3D Cartoon Movie World (even on establishing/title cards!) unless user uploaded a custom photo or pitch-black blackout
+  // Default 'ai3d': per-scene Gemini-generated 3D animation still fills the
+  // frame (characters already inside it, scene-matched). The procedural
+  // Three.js doll world is only a fallback while an image is still
+  // generating / no key yet, or when the user picks 'procedural3d'.
+  const visualMode = settings.visualMode || 'ai3d';
+  const hasScenePhoto = images.has(slide.sceneId);
   const useFull3DWorld =
-    wants3DStudio && !slide.customImageUrl && slide.sceneId !== 'pitch-black';
+    wants3DStudio &&
+    !slide.customImageUrl &&
+    slide.sceneId !== 'pitch-black' &&
+    (visualMode === 'procedural3d' || !hasScenePhoto);
 
   let renderedFull3D = false;
   if (useFull3DWorld) {
@@ -850,6 +909,8 @@ export function renderVideoFrame(params: RenderFrameParams) {
   }
 
   const wants3D =
+    visualMode === 'procedural3d' &&
+    !slide.customImageUrl &&
     wants3DStudio &&
     (slide.showCharacter !== undefined ? slide.showCharacter : !slide.isTitleCard) &&
     (slide.characterAction || 'talk') !== 'none';
@@ -861,24 +922,24 @@ export function renderVideoFrame(params: RenderFrameParams) {
     if (inTransition && prevSlide) {
       switch (slide.transition) {
         case 'crossfade':
-          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1);
-          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, easeInOutQuad(tNorm));
+          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, 0, Math.max(0, slideIndex - 1));
+          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, easeInOutQuad(tNorm), 0, slideIndex);
           break;
         case 'dip-black':
           if (tNorm < 0.5) {
-            drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1 - tNorm * 2);
+            drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1 - tNorm * 2, 0, Math.max(0, slideIndex - 1));
           } else {
-            drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, (tNorm - 0.5) * 2);
+            drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, (tNorm - 0.5) * 2, 0, slideIndex);
           }
           break;
         case 'slide-push': {
           const push = easeOutCubic(tNorm);
-          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, -push * width);
-          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, (1 - push) * width);
+          drawBackgroundScene(ctx, width, height, prevSlide, 1, globalTime, images, 1, -push * width, Math.max(0, slideIndex - 1));
+          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, (1 - push) * width, slideIndex);
           break;
         }
         case 'glitch-flash': {
-          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1);
+          drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex);
           if (tNorm < 0.35) {
             ctx.fillStyle =
               Math.floor(tNorm * 24) % 2 === 0
@@ -890,7 +951,7 @@ export function renderVideoFrame(params: RenderFrameParams) {
         }
       }
     } else {
-      drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1);
+      drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex);
     }
   }
 

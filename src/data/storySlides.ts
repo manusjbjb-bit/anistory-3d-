@@ -652,6 +652,7 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   ambientMood: 'horror-drone',
   aspectRatio: '16:9',
   show3DCharacters: true,
+  visualMode: 'ai3d',
   letterbox: true,
   filmGrain: true,
   dustParticles: true,

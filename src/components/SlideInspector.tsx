@@ -135,7 +135,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onUpdateSlide({ customImageUrl: reader.result });
+        onUpdateSlide({ customImageUrl: reader.result, customImageStyle: 'user', customImagePromptKey: undefined });
       }
     };
     reader.readAsDataURL(file);
@@ -919,7 +919,7 @@ export const SlideInspector: React.FC<SlideInspectorProps> = ({
                       key={scene.id}
                       type="button"
                       onClick={() =>
-                        onUpdateSlide({ sceneId: scene.id, customImageUrl: undefined })
+                        onUpdateSlide({ sceneId: scene.id, customImageUrl: undefined, customImageStyle: undefined, customImagePromptKey: undefined })
                       }
                       className={`group relative rounded-lg overflow-hidden border text-left transition-all cursor-pointer ${
                         selected

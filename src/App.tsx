@@ -59,10 +59,16 @@ import { Character3DRenderer } from './utils/character3DEngine';
 import { deriveProductionBibleFromSlides } from './utils/productionQc';
 import {
   BrowserAiError,
+  getStoredGeminiApiKey,
   regenerateShotWithGemini,
   synthesizeKhmerVoice,
   visualQcWithGemini,
 } from './utils/browserAi';
+import {
+  buildSlideImagePrompt,
+  generateSceneImage,
+  slideImagePromptKey,
+} from './utils/sceneImage';
 
 const STORAGE_SLIDES_KEY = 'room7_video_slides_v2';
 const STORAGE_SETTINGS_KEY = 'room7_video_settings_v1';
@@ -177,6 +183,8 @@ export default function App() {
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [isDailyQuotaError, setIsDailyQuotaError] = useState(false);
   const [useDeviceVoice, setUseDeviceVoice] = useState(false);
+  const [autoImageStatus, setAutoImageStatus] = useState<string | null>(null);
+  const autoImageRunningRef = useRef(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -321,6 +329,81 @@ export default function App() {
       if (s.customImageUrl) loadImg(s.customImageUrl, s.customImageUrl);
     }
   }, [slides]);
+
+  // Automatic per-scene 3D animation images: every slide without a current
+  // AI image gets one generated from its exact script moment (characters,
+  // action, background, camera) as soon as a Gemini key is saved. Runs in
+  // the background, once per slide+prompt; user uploads are never replaced.
+  useEffect(() => {
+    if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
+    if (autoImageRunningRef.current) return;
+    if (!getStoredGeminiApiKey()) return;
+    let attempted: string[] = [];
+    try {
+      attempted = JSON.parse(localStorage.getItem('khmer3d_auto_image_attempted_web_v1') || '[]');
+    } catch {
+      attempted = [];
+    }
+    const pending = slides
+      .map((sl, idx) => ({ sl, idx, key: slideImagePromptKey(sl) }))
+      .filter(
+        ({ sl, key }) =>
+          sl.sceneId !== 'pitch-black' &&
+          sl.customImageStyle !== 'user' &&
+          !attempted.includes(`${sl.id}:${key}`) &&
+          (!sl.customImageUrl ||
+            sl.customImageStyle !== 'cartoon3d' ||
+            sl.customImagePromptKey !== key)
+      );
+    if (pending.length === 0) return;
+    autoImageRunningRef.current = true;
+    void (async () => {
+      for (let i = 0; i < pending.length; i++) {
+        const { sl, idx, key } = pending[i];
+        setAutoImageStatus(
+          `កំពុងបង្កើតរូប 3D Animation ស្វ័យប្រវត្តិ ${i + 1}/${pending.length} (ឈុត ${idx + 1})`
+        );
+        attempted.push(`${sl.id}:${key}`);
+        try {
+          localStorage.setItem('khmer3d_auto_image_attempted_web_v1', JSON.stringify(attempted));
+        } catch {
+          // storage full: continue without the marker
+        }
+        try {
+          const prompt = buildSlideImagePrompt(sl, idx, settings.aspectRatio, productionBible);
+          const url = await generateSceneImage(prompt, settings.aspectRatio);
+          setSlides((prev) =>
+            prev.map((cur) =>
+              cur.id === sl.id && cur.customImageStyle !== 'user'
+                ? {
+                    ...cur,
+                    customImageUrl: url,
+                    customImageStyle: 'cartoon3d' as const,
+                    customImagePromptKey: key,
+                  }
+                : cur
+            )
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (/API Key|Quota/.test(msg)) {
+            attempted = attempted.filter((id) => id !== `${sl.id}:${key}`);
+            try {
+              localStorage.setItem('khmer3d_auto_image_attempted_web_v1', JSON.stringify(attempted));
+            } catch {
+              // ignore
+            }
+            setAutoImageStatus(msg);
+            break;
+          }
+        }
+      }
+      setAutoImageStatus((cur) =>
+        cur && /API Key|Quota/.test(cur) ? cur : null
+      );
+      autoImageRunningRef.current = false;
+    })();
+  }, [slides, settings.visualMode, settings.aspectRatio, productionBible, showScriptModal]);
 
   useEffect(() => {
     if (document.fonts && document.fonts.ready) {
@@ -1525,6 +1608,12 @@ export default function App() {
                 <span className="truncate hidden sm:inline">{settings.episode}</span>
               </div>
               <div className="flex items-center gap-2 shrink-0 text-zinc-400">
+                {autoImageStatus && (
+                  <span className="inline-flex items-center gap-1.5 text-amber-300">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span className="truncate max-w-[46vw]">{autoImageStatus}</span>
+                  </span>
+                )}
                 <span className="font-mono-tabular">
                   ស្លាយ {String(activeSlideIndex + 1).padStart(2, '0')}/{String(slides.length).padStart(2, '0')}
                 </span>
@@ -1821,21 +1910,31 @@ export default function App() {
                   <span>ប្លង់ & QC</span>
                 </button>
 
-                {/* Quick 3D Animated Character Toggle */}
+                {/* Visual mode: AI-generated 3D animation stills vs procedural 3D world */}
                 <button
                   type="button"
                   onClick={() =>
-                    handleUpdateSettings({ show3DCharacters: !settings.show3DCharacters })
+                    handleUpdateSettings({
+                      visualMode:
+                        (settings.visualMode || 'ai3d') === 'ai3d'
+                          ? 'procedural3d'
+                          : 'ai3d',
+                      show3DCharacters: true,
+                    })
                   }
-                  aria-label="បើក ឬបិទតួអង្គ 3D Animation"
+                  aria-label="ប្តូររវាងរូប AI 3D Animation និងតួអង្គ 3D"
                   className={`inline-flex items-center gap-1.5 px-2.5 min-h-[38px] sm:min-h-[34px] text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    settings.show3DCharacters
+                    (settings.visualMode || 'ai3d') === 'ai3d'
                       ? 'bg-rose-600/20 border-rose-500/50 text-rose-200'
                       : 'bg-white/[0.04] border-white/[0.1] text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   <Box className="w-3.5 h-3.5" />
-                  <span>តួអង្គ 3D</span>
+                  <span>
+                    {(settings.visualMode || 'ai3d') === 'ai3d'
+                      ? 'រូប AI 3D'
+                      : 'តួអង្គ 3D'}
+                  </span>
                 </button>
 
                 {/* Aspect Ratio Segmented Control */}

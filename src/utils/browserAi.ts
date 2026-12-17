@@ -2139,6 +2139,29 @@ ${script.trim()}`;
         if (!prod.negativePrompt) {
           prod.negativePrompt = DEFAULT_NEGATIVE_PROMPT;
         }
+        // Action-matched, non-repeating camera motion per scene.
+        {
+          const act = String(slide.characterAction || 'talk');
+          const move = `${prod.cameraMovement || ''} ${prod.cameraAngle || ''}`.toLowerCase();
+          if (/orbit|arc|track|follow|pan/.test(move)) {
+            slide.cameraMotion = i % 2 === 0 ? 'pan-right' : 'pan-left';
+          } else if (/push|dolly in|zoom in|close/.test(move)) {
+            slide.cameraMotion = 'zoom-in';
+          } else if (/pull|dolly out|zoom out|reveal|wide/.test(move)) {
+            slide.cameraMotion = 'zoom-out';
+          } else if (act === 'run' || act === 'walk') {
+            slide.cameraMotion = i % 2 === 0 ? 'pan-right' : 'pan-left';
+          } else if (act === 'knock' || act === 'scared') {
+            slide.cameraMotion = 'horror-shake';
+          } else if (act === 'sleep' || act === 'sad' || act === 'cry') {
+            slide.cameraMotion = 'drift';
+          } else if (!slide.cameraMotion || slide.cameraMotion === 'static') {
+            slide.cameraMotion = ['zoom-in', 'pan-left', 'zoom-out', 'pan-right'][i % 4];
+          }
+          if (!prod.cameraMovement || /Smooth .* camera motion/.test(String(prod.cameraMovement))) {
+            prod.cameraMovement = `Cinematic ${slide.cameraMotion} following the ${act} action`;
+          }
+        }
       }
 
       // Deterministic Locked Character Reference enforcement pass:
