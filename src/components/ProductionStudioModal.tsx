@@ -20,7 +20,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { HOTEL_REFERENCE_SHEET_URL } from '../data/storySlides';
 import type {
   ProductionBible,
   SlideItem,
@@ -269,15 +268,18 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
           {/* TAB 1: CHARACTER PROFILES & 3D REFERENCE SHEETS */}
           {activeTab === 'characters' && (
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {Boolean(
-                effectiveBible.characterReferenceSheetUrl || HOTEL_REFERENCE_SHEET_URL
-              ) && (
+              {effectiveBible.characterCheckText && (
+                <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-2.5 text-xs text-emerald-200">
+                  {effectiveBible.characterCheckText}
+                </div>
+              )}
+              {Boolean(effectiveBible.characterReferenceSheetUrl) && (
                 <div className="rounded-xl bg-[#13131A] border border-amber-500/25 overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-amber-500/[0.06]">
                     <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
                       <Lock className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        រូបយោងតួអង្គ 3D មេទាំង ៤ (Locked Character Reference Sheet)
+                        រូបយោងតួអង្គ 3D មេទាំង {effectiveBible.characters.length} (Locked Character Reference Sheet)
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -311,7 +313,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                   </div>
                   <div className="bg-black">
                     <img
-                      src={effectiveBible.characterReferenceSheetUrl || HOTEL_REFERENCE_SHEET_URL}
+                      src={effectiveBible.characterReferenceSheetUrl}
                       alt="Official 4-Character 3D Reference Sheet"
                       onError={(e) => {
                         e.currentTarget.style.display = 'none';

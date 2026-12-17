@@ -32,7 +32,6 @@ import {
   DEFAULT_HOTEL_PRODUCTION_BIBLE,
   DEFAULT_PROJECT_SETTINGS,
   INITIAL_STORY_SLIDES,
-  LOCKED_HOTEL_CHAR_MAP,
   reconcileSlidesWithCharacterReferences,
   SCENE_ASSETS,
   VOICE_OPTIONS,
@@ -110,9 +109,9 @@ function resolveSlideSpokenArchetype(
     return 'narrator';
   }
   if (slide.speakerCharacterId) {
-    const profile =
-      bible?.characters.find((c) => c.id === slide.speakerCharacterId) ||
-      LOCKED_HOTEL_CHAR_MAP.get(slide.speakerCharacterId);
+    // Current-story bible only: a stale hotel ID must not resurrect the
+    // hotel cast's voice in a new story.
+    const profile = bible?.characters.find((c) => c.id === slide.speakerCharacterId);
     if (profile?.archetype) return profile.archetype;
   }
   return slide.characterArchetype || 'narrator';
@@ -143,7 +142,7 @@ export default function App() {
           if (isLegacyDefaultRoom7) {
             return INITIAL_STORY_SLIDES;
           }
-          return reconcileSlidesWithCharacterReferences(parsed, DEFAULT_HOTEL_PRODUCTION_BIBLE);
+          return reconcileSlidesWithCharacterReferences(parsed, null);
         }
       }
     } catch {
@@ -175,6 +174,10 @@ export default function App() {
     try {
       const saved = localStorage.getItem(STORAGE_BIBLE_KEY);
       if (saved) return JSON.parse(saved) as ProductionBible;
+      // Saved slides without a saved bible = a user story: derive its cast
+      // from the slides, never substitute the hotel cast. The hotel bible
+      // is only for the untouched demo seed (no saved slides either).
+      if (localStorage.getItem(STORAGE_SLIDES_KEY)) return null;
     } catch {
       // Ignore
     }
@@ -1013,7 +1016,9 @@ export default function App() {
    * purges stale 3D rigs from the Three.js scene graph, and refreshes portraits, previews, and exports.
    */
   const handleApplyCharacterReferences = useCallback(() => {
-    const activeBible = productionBible || DEFAULT_HOTEL_PRODUCTION_BIBLE;
+    const activeBible =
+      productionBible ||
+      deriveProductionBibleFromSlides(slides, settings.title, settings.storyGenre);
     character3DRef.current?.clearRigCache();
     setSlides((prev) => reconcileSlidesWithCharacterReferences(prev, activeBible));
     setCharacterPortraits({});

@@ -304,6 +304,9 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
       setStatusStep('idle');
       setParseStatus(null);
       setGeminiApiKey(getStoredGeminiApiKey());
+      // Locked hotel cast is opt-in per script, never inherited from a
+      // previous modal session (2026-12-18 character-definition check).
+      setLockHotelReferenceCast(false);
     }
   }, [isOpen, currentSlides]);
 
@@ -328,12 +331,17 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
     );
     // Persist the key before parsing so image generation uses the same one.
     saveGeminiApiKey(geminiApiKey);
+    // The locked 4-character hotel cast may ONLY apply to the hotel ghost
+    // story itself — never to a fresh user script (ដារ៉ា test, 2026-12-18).
+    const effectiveLockHotelCast =
+      lockHotelReferenceCast &&
+      /សណ្ឋាគារ|បន្ទប់លេខ\s*៧|បន្ទប់លេខ7|វិសាល|ខ្មោចស្រី/.test(rawScript);
 
     try {
       const data = await parseScriptAuto({
         script: rawScript.trim(),
         genre: selectedGenre,
-        lockedCharacters: lockHotelReferenceCast ? LOCKED_HOTEL_CHARACTERS : [],
+        lockedCharacters: effectiveLockHotelCast ? LOCKED_HOTEL_CHARACTERS : [],
         apiKey: geminiApiKey,
         onStatus: setParseStatus,
       });
@@ -423,7 +431,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         // Hotel reference IDs may still appear from older saved projects.
         // Only honor them when the user explicitly enables the hotel reference cast.
         const lockedProfile =
-          lockHotelReferenceCast && id ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined;
+          effectiveLockHotelCast && id ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined;
         const isReservedHotelId = Boolean(id && LOCKED_HOTEL_CHAR_MAP.has(id));
         const effectiveCharacterId = lockedProfile
           ? id
@@ -816,7 +824,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           : mappedSlides[0]?.text.slice(0, 48) || 'គម្រោងវីដេអូថ្មី';
 
       const usesLockedSheet =
-        lockHotelReferenceCast &&
+        effectiveLockHotelCast &&
         characterProfiles.some((ch) => Boolean(ch.lockedIdentity || ch.referenceImageUrl));
 
       const productionBible: ProductionBible = {

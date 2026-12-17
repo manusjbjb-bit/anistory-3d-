@@ -65,7 +65,7 @@ export function ensureShotProductionSheet(
     (tertArch ? CHARACTER_ARCHETYPES[tertArch].shortKm : '');
 
   const resolveProfile = (id: string, name: string) =>
-    (id ? bible?.characters.find((c) => c.id === id) || LOCKED_HOTEL_CHAR_MAP.get(id) : undefined) ||
+    (id ? bible?.characters.find((c) => c.id === id) || (!bible || bible.characters.some((c) => c.id.startsWith('CHAR_0')) ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined) : undefined) ||
     (name ? bible?.characters.find((c) => c.name.toLowerCase() === name.toLowerCase()) : undefined);
 
   const pProfile = resolveProfile(primaryId, charName);
@@ -381,7 +381,9 @@ export function runAutomaticQc(
 
     const speakerProfile = slide.speakerCharacterId
       ? bible?.characters.find((c) => c.id === slide.speakerCharacterId) ||
-        LOCKED_HOTEL_CHAR_MAP.get(slide.speakerCharacterId)
+        (bible?.characters.some((c) => c.id.startsWith('CHAR_0'))
+          ? LOCKED_HOTEL_CHAR_MAP.get(slide.speakerCharacterId)
+          : undefined)
       : undefined;
 
     if (slide.speakerRole === 'narrator') {

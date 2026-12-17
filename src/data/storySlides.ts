@@ -1313,7 +1313,11 @@ export function reconcileSlidesWithCharacterReferences(
   bible?: ProductionBible | null
 ): SlideItem[] {
   const catalog = new Map<string, CharacterProfile>();
-  LOCKED_HOTEL_CHARACTERS.forEach((c) => catalog.set(c.id, c));
+  // Hotel cast enters the catalog only for the hotel story (its bible
+  // carries CHAR_0x ids) or legacy no-bible saves — a new story's bible
+  // (ដារ៉ា + ជីដូន) must never be shadowed by hotel definitions.
+  const isHotelBible = !bible || (bible.characters || []).some((c) => c.id.startsWith('CHAR_0'));
+  if (isHotelBible) LOCKED_HOTEL_CHARACTERS.forEach((c) => catalog.set(c.id, c));
   bible?.characters?.forEach((c) => {
     if (c.id) catalog.set(c.id, c);
   });
