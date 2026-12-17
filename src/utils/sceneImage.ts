@@ -17,6 +17,8 @@ export type SceneImageProvider = 'gemini' | 'pollinations';
 export interface SceneImageResult {
   url: string;
   provider: SceneImageProvider;
+  /** Khmer reason Gemini failed when this slide fell back to Free. */
+  geminiError?: string;
 }
 
 export function currentSceneImageMode(): SceneImageMode {
@@ -27,8 +29,8 @@ export function currentSceneImageMode(): SceneImageMode {
 // existing cartoon/free slide regenerate in the human-like style once a
 // key is present. User uploads are never replaced.
 const SCENE_IMAGE_PROMPT_VERSION: Record<SceneImageMode, string> = {
-  'gemini-human': 'gemini-human-v4',
-  'free-cartoon': 'free-no-key-v3',
+  'gemini-human': 'gemini-human-v5',
+  'free-cartoon': 'free-no-key-v4',
 };
 
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
@@ -136,14 +138,12 @@ const ANIMAL_TERMS: Array<{ khmer: string; english: string; subject: string; lon
 ];
 
 export function animalSubjectFor(slide: SlideItem, bible: ProductionBible | null): string {
-  const ids = [slide.characterId, slide.secondaryCharacterId, slide.tertiaryCharacterId].filter(
-    Boolean
-  ) as string[];
-  const profileText = (bible?.characters || [])
-    .filter((c) => ids.includes(c.id))
-    .map((c) => `${c.name} ${c.faceDescription} ${c.clothing}`)
-    .join(' ');
-  const haystack = `${slide.characterName || ''} ${profileText} ${slide.production?.charactersPresent?.join(' ') || ''}`;
+  // Only the PRIMARY subject decides animal-vs-human: a human hero with an
+  // animal sidekick (or a market scene mentioning livestock) must never
+  // flip the whole prompt to an animal — the 2026-12-18 test rendered a
+  // goat instead of ដារ៉ា at the market.
+  const primaryProfile = (bible?.characters || []).find((c) => c.id === slide.characterId);
+  const haystack = `${slide.characterName || ''} ${primaryProfile ? `${primaryProfile.name} ${primaryProfile.faceDescription}` : ''}`;
   for (const term of ANIMAL_TERMS) {
     if (new RegExp(`\\b(?:${term.english})\\b`, 'i').test(haystack)) return term.subject;
     const escaped = term.khmer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -204,6 +204,58 @@ function profileClause(
   );
 }
 
+
+// Required visible subjects/props derived from the slide text itself, so
+// BOTH Gemini and the free fallback prompt lead with who/what must appear
+// (2026-12-18: fallback scenes lost ដារ៉ា, the basket, rain and umbrella).
+const PROP_TERMS: Array<[RegExp, string]> = [
+  [/កន្ត្រកបន្លែ|កន្ត្រក/, 'a woven basket of fresh vegetables held in his hands'],
+  [/អ្នកលក់/, 'a market seller facing him at the stall'],
+  [/ផ្សារ/, 'colourful Cambodian market stalls with vegetables and umbrellas'],
+  [/ផ្ទះឈើ/, 'inside a traditional Cambodian wooden house interior'],
+  [/ភ្លៀង/, 'heavy rain falling, wet street with reflections'],
+  [/ឆ័ត្រពណ៌ខៀវ/, 'a bright BLUE umbrella held overhead'],
+  [/ឆ័ត្រ/, 'an umbrella held overhead'],
+  [/សាលារៀន|សាលា/, 'a Cambodian school building ahead'],
+  [/ផ្កាឈូក|បឹង/, 'pink lotus flowers on a pond'],
+  [/ជីដូន|យាយ/, 'the elderly grandmother beside him'],
+  [/ស្ទឹង|ទន្លេ/, 'a riverbank with calm water'],
+  [/ព្រៃ/, 'a green forest with tall trees'],
+  [/សៀវភៅ/, 'an open book in his hands'],
+  [/កាហ្វេ/, 'a cup of coffee on the table'],
+  [/ទ្វារ/, 'an old wooden door in front of him'],
+  [/កញ្ចក់/, 'a large old mirror reflecting the room'],
+];
+
+export function mustShowClause(
+  slide: SlideItem,
+  bible: ProductionBible | null,
+  animal: string
+): string {
+  const subjects: string[] = [];
+  const name = slide.characterName?.trim();
+  if (animal) subjects.push(`${animal}${name ? ` named ${name}` : ''} as the clear main subject`);
+  else if (name && name !== 'អ្នកនិទានរឿង') {
+    subjects.push(
+      `${name}, ${ARCHETYPE_PERSON[slide.characterArchetype || 'male_young']}, as the clear main subject in the foreground`
+    );
+  }
+  const present = slide.production?.charactersPresent || [];
+  for (const other of present) {
+    if (other && other !== name && !subjects.some((x) => x.includes(other))) {
+      const prof = (bible?.characters || []).find((c) => c.name === other);
+      subjects.push(prof ? `${other} (${ARCHETYPE_PERSON[prof.archetype] || 'a Cambodian person'})` : other);
+    }
+  }
+  const props = PROP_TERMS.filter(([re]) => re.test(slide.text)).map(([, en]) => en);
+  const bits = [...subjects, ...props];
+  if (bits.length === 0) return '';
+  return (
+    `MUST SHOW (all of these clearly visible, nothing substituted): ${bits.join('; ')}. ` +
+    (animal ? '' : 'The main subject is a HUMAN person — never an animal, never a goat/horse/cow. ')
+  );
+}
+
 export function buildSlideImagePrompt(
   slide: SlideItem,
   slideIndex: number,
@@ -236,6 +288,9 @@ export function buildSlideImagePrompt(
         `This is ${sceneLabel} of the story — a UNIQUE moment, different composition, camera angle and background detail from every other scene. Never a generic or repeated image.`,
         `Required shot composition: ${framing}. Production camera note (secondary): ${prod?.cameraAngle || 'cinematic eye-level framing'}. Keep this shot visibly different from adjacent scenes.`,
       ];
+
+  const mustShow = mustShowClause(slide, bible, animal);
+  if (mustShow) parts.unshift(mustShow);
 
   if (prod?.imagePrompt && prod.imagePrompt.trim().length > 40) {
     parts.push(sanitizeStyleText(prod.imagePrompt, mode));
@@ -350,7 +405,7 @@ export function freeImagePrompt(prompt: string): string {
       'NOT cartoon, NOT Pixar, no text, no watermark. '
     : 'Pixar DreamWorks 3D cartoon animation film still, stylized 3D rendered characters, ' +
       'expressive eyes, cinematic lighting, NOT photorealistic, NOT live-action, no text, no watermark. ';
-  const markers = ['The main character is', 'Exact action', 'No people in frame', 'LOCKED CHARACTER IDENTITY'];
+  const markers = ['MUST SHOW', 'The main character is', 'Exact action', 'No people in frame', 'LOCKED CHARACTER IDENTITY'];
   let start = -1;
   for (const marker of markers) {
     const idx = cleaned.indexOf(marker);
@@ -374,18 +429,33 @@ export function freeImagePrompt(prompt: string): string {
 // the pre-removal implementation that worked on the user's key. The key is
 // read from localStorage at job start and sent only to Google's API in the
 // x-goog-api-key header — never logged, never in a URL.
+// Current image models (verified 2026-12-18): gemini-2.5-flash-image was
+// shut down 2026-10-02; Nano Banana 2.1 is the recommended default.
+// IMPORTANT: image output is NOT on the Gemini free tier (free-tier
+// quota limit is 0) — a free key gets 429 on every image model while
+// text analysis works. The UI must say this plainly instead of silently
+// falling back (2026-12-18 real-key test).
 const GEMINI_IMAGE_MODELS = [
+  'gemini-nano-banana-2.1',
   'gemini-3.1-flash-image',
   'gemini-3.1-flash-lite-image',
-  'gemini-2.5-flash-image',
 ];
 
 class GeminiImageError extends Error {
-  category: 'quota' | 'auth' | 'model' | 'busy' | 'failed';
-  constructor(category: GeminiImageError['category'], message: string) {
+  category: 'quota' | 'auth' | 'model' | 'busy' | 'safety' | 'failed';
+  status: number;
+  model: string;
+  constructor(
+    category: GeminiImageError['category'],
+    message: string,
+    status = 0,
+    model = ''
+  ) {
     super(message);
     this.name = 'GeminiImageError';
     this.category = category;
+    this.status = status;
+    this.model = model;
   }
 }
 
@@ -442,27 +512,38 @@ async function generateViaGemini(
           res.status === 403 ||
           /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(apiMessage)
         ) {
-          throw new GeminiImageError('auth', 'Gemini key មិនត្រឹមត្រូវ ឬគ្មានសិទ្ធិ');
+          throw new GeminiImageError('auth', `Gemini key មិនត្រឹមត្រូវ ឬគ្មានសិទ្ធិ (${res.status} · ${model})`, res.status, model);
         }
         if (res.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(apiMessage)) {
-          lastError = new GeminiImageError('quota', 'ដែនកំណត់ Gemini (quota) ពេញ');
+          lastError = new GeminiImageError(
+            'quota',
+            /limit:\s*0|free_tier/i.test(apiMessage)
+              ? `Gemini រូបភាពមិនមានក្នុង Free tier ទេ (quota = 0 · 429 · ${model}) — ត្រូវការ key ដែលបើក billing/paid tier ទើបបង្កើតរូប Gemini បាន`
+              : `ដែនកំណត់ Gemini រូបភាព (quota) ពេញ (429 · ${model})`,
+            res.status,
+            model
+          );
           continue;
         }
         if (res.status === 404 || /not found|not supported/i.test(apiMessage)) {
-          lastError = new GeminiImageError('model', 'Gemini image model មិនមានសម្រាប់ key នេះ');
+          lastError = new GeminiImageError('model', `Gemini image model មិនមានសម្រាប់ key នេះ (${res.status} · ${model})`, res.status, model);
           continue;
         }
         if (res.status === 503 || /UNAVAILABLE|high demand|overloaded/i.test(apiMessage)) {
-          lastError = new GeminiImageError('busy', 'Gemini រវល់បណ្តោះអាសន្ន');
+          lastError = new GeminiImageError('busy', `Gemini រវល់បណ្តោះអាសន្ន (${res.status} · ${model})`, res.status, model);
           continue;
         }
-        lastError = new GeminiImageError('failed', `Gemini បដិសេធសំណើ (${res.status})`);
+        lastError = new GeminiImageError('failed', `Gemini បដិសេធសំណើ (${res.status} · ${model})${apiMessage ? `: ${apiMessage.slice(0, 140)}` : ''}`, res.status, model);
         continue;
       }
       const candidates = Array.isArray(data.candidates) ? data.candidates : [];
-      const first = candidates[0] as Record<string, unknown> | undefined;
-      const content = first?.content as Record<string, unknown> | undefined;
-      const parts = Array.isArray(content?.parts) ? content.parts : [];
+      const parts: unknown[] = [];
+      for (const cand of candidates) {
+        const content = (cand as Record<string, unknown>)?.content as
+          | Record<string, unknown>
+          | undefined;
+        if (Array.isArray(content?.parts)) parts.push(...content.parts);
+      }
       for (const part of parts) {
         const inline = (part as Record<string, unknown>)?.inlineData as
           | Record<string, unknown>
@@ -476,7 +557,16 @@ async function generateViaGemini(
           return await compressToDataUrl(base64, mimeType);
         }
       }
-      lastError = new GeminiImageError('failed', 'Gemini មិនបានបញ្ជូនរូបមកវិញទេ');
+      const blockReason = String(
+        (data.promptFeedback as Record<string, unknown> | undefined)?.blockReason || ''
+      );
+      const finishReason = String(
+        (candidates[0] as Record<string, unknown> | undefined)?.finishReason || ''
+      );
+      lastError =
+        blockReason || /SAFETY|IMAGE_SAFETY|PROHIBITED/i.test(finishReason)
+          ? new GeminiImageError('safety', `Gemini ទប់រូបនេះដោយសុវត្ថិភាព (${blockReason || finishReason} · ${model})`, res.status, model)
+          : new GeminiImageError('failed', `Gemini មិនបានបញ្ជូនរូបមកវិញទេ (${finishReason || 'no image part'} · ${model})`, res.status, model);
     } catch (err) {
       if (signal.aborted || isImageQueueCancelled(err)) {
         throw new ImageQueueCancelledError();
@@ -674,6 +764,7 @@ async function processFreeImageQueue(): Promise<void> {
         }
         let result: SceneImageResult | null = null;
         let cacheable = true;
+        let geminiErrorNote = '';
         // Gemini primary when this job is in human mode and a key is still
         // saved at job start. Failure falls back to the free provider for
         // this slide only; the result is NOT cached under the Gemini
@@ -694,9 +785,19 @@ async function processFreeImageQueue(): Promise<void> {
             }
             const reason =
               err instanceof GeminiImageError ? err.message : 'Gemini បង្កើតរូបមិនបាន';
+            // Never silent: structured console log (no key) + status now,
+            // and the reason rides on the result so the slide keeps a
+            // visible Free badge + error note after generation finishes.
+            console.warn('[Khmer3D] Gemini image failed, falling back to Free', {
+              category: err instanceof GeminiImageError ? err.category : 'failed',
+              status: err instanceof GeminiImageError ? err.status : 0,
+              model: err instanceof GeminiImageError ? err.model : '',
+              reason,
+            });
             job.onStatus?.(
-              `${reason} — ប្រើរូប Free ជំនួសឈុតនេះសិន (នឹងសាក Gemini ម្តងទៀតពេលបើកក្រោយ ឬចុចបង្កើតឈុតថ្មី)`
+              `⚠️ ${reason} — ប្រើរូប Free ជំនួសឈុតនេះសិន`
             );
+            geminiErrorNote = reason;
             cacheable = false;
           }
         }
@@ -726,7 +827,7 @@ async function processFreeImageQueue(): Promise<void> {
             abort.signal,
             job.onStatus
           );
-          result = { url, provider: 'pollinations' };
+          result = { url, provider: 'pollinations', geminiError: geminiErrorNote || undefined };
           if (job.mode === 'gemini-human') cacheable = false;
         }
         if (cacheable) {

@@ -457,6 +457,7 @@ export default function App() {
     autoImageRunningRef.current = true;
     void (async () => {
       let failures = 0;
+      let lastGeminiError = '';
       try {
         for (let i = 0; i < pending.length; i++) {
           if (epoch !== autoImageEpochRef.current) return; // project replaced
@@ -488,6 +489,7 @@ export default function App() {
               },
             });
             if (epoch !== autoImageEpochRef.current) return;
+            if (result.geminiError) lastGeminiError = result.geminiError;
             if (!result.url.startsWith('data:image/')) {
               throw new Error('image provider returned a non-image result');
             }
@@ -506,6 +508,8 @@ export default function App() {
                           ? ('humanlike' as const)
                           : ('cartoon3d' as const),
                       customImagePromptKey: key,
+                      imageProvider: result.provider,
+                      imageErrorNote: result.geminiError,
                     }
                   : cur
               )
@@ -531,6 +535,11 @@ export default function App() {
               autoImageRetryTimerRef.current = null;
               setAutoImageRetryTick((t) => t + 1);
             }, 90_000);
+          } else if (lastGeminiError) {
+            // Keep the Gemini failure visible after Free fallback finishes
+            // (2026-12-18: silent fallback hid a free-tier quota=0).
+            setAutoImageStatus(`⚠️ ${lastGeminiError} — ឈុតខ្លះប្រើរូប Free ជំនួស (មើលសញ្ញា Free លើស្លាយ)`);
+            window.setTimeout(() => setAutoImageRetryTick((t) => t + 1), 500);
           } else {
             setAutoImageStatus(null);
             // Rescan shortly: slides added/regenerated while this loop ran

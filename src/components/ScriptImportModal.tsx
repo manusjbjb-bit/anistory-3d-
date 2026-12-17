@@ -378,6 +378,12 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         : generalScenePool;
 
       // Build strict Character Bible maps + rich Character Profiles so every character keeps the exact same face/outfit across all slides
+      // Fresh per-story identity (2026-12-18 «ប្រហែលវានៅជាប់ id» check):
+      // parser IDs are deterministic hashes of the name, so ជីដូន had the
+      // SAME id in the rabbit project and the Dara project. Scope every
+      // non-locked character id to this Auto Generate run so no bible,
+      // speaker, rig or image-cache entry from a prior project can collide.
+      const storyScope = Date.now().toString(36);
       const characterBibleById = new Map<string, CharacterAppearance>();
       const characterBibleByName = new Map<string, CharacterAppearance>();
       const characterProfiles: CharacterProfile[] = [];
@@ -419,10 +425,10 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         const lockedProfile =
           lockHotelReferenceCast && id ? LOCKED_HOTEL_CHAR_MAP.get(id) : undefined;
         const isReservedHotelId = Boolean(id && LOCKED_HOTEL_CHAR_MAP.has(id));
-        const effectiveCharacterId =
-          !lockHotelReferenceCast && isReservedHotelId
-            ? `story_${characterProfiles.length + 1}_${(name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
-            : id || `char_${name}`;
+        const effectiveCharacterId = lockedProfile
+          ? id
+          : `story_${storyScope}_${characterProfiles.length + 1}_${(id || `char_${name}`).replace(/[^A-Za-z0-9_]+/g, '_')}`;
+        void isReservedHotelId;
         const appearance: CharacterAppearance = lockedProfile
           ? { ...lockedProfile.appearance }
           : {
@@ -770,7 +776,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
             colorGrade,
             sfx,
             speakerRole: isTitleCard ? 'narrator' : rawSpeakerRole,
-            speakerCharacterId: isTitleCard ? undefined : resolvedSpeakerId,
+            speakerCharacterId: isTitleCard ? undefined : speakerAppearance?.id || resolvedSpeakerId,
             characterId: characterAppearance?.id,
             secondaryCharacterId: matchedSecondary?.id,
             tertiaryCharacterId: matchedTertiary?.id,
@@ -1095,7 +1101,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
             </label>
             <p className="text-[11px] leading-relaxed text-zinc-400">
               {hasGeminiKey
-                ? 'មាន Key៖ Gemini វិភាគ Script ហើយបង្កើតរូបដូចមនុស្សពិត ដែលរូប សកម្មភាព អារម្មណ៍ Background និងកាមេរ៉ាប្ដូរគ្រប់ឈុតតាម Script (តួអង្គរក្សាមុខ/សម្លៀកបំពាក់ដដែល)។ ប្រើ quota ប្រហែល 1 រូបក្នុងមួយឈុត + ការវិភាគ Script។ បើ quota/Key/model មានបញ្ហា ឈុតនោះនឹងប្រើរូប Free ជំនួសសិន ហើយសាក Gemini ម្តងទៀតពេលក្រោយ។'
+                ? 'មាន Key៖ Gemini វិភាគ Script ហើយបង្កើតរូបដូចមនុស្សពិត ដែលរូប សកម្មភាព អារម្មណ៍ Background និងកាមេរ៉ាប្ដូរគ្រប់ឈុតតាម Script (តួអង្គរក្សាមុខ/សម្លៀកបំពាក់ដដែល)។ ប្រើ quota ប្រហែល 1 រូបក្នុងមួយឈុត + ការវិភាគ Script។ ចំណាំ៖ រូបភាព Gemini មិនមានក្នុង Free tier ទេ (quota = 0) — key ឥតគិតថ្លៃវិភាគ Script បាន តែបង្កើតរូបមិនបាន ហើយឈុតនោះនឹងប្រើរូប Free ជំនួសដោយបង្ហាញមូលហេតុច្បាស់។ ត្រូវការ key ដែលបើក billing/paid tier ទើបបានរូប Gemini ពិត។'
                 : 'គ្មាន Key៖ ប្រើរបៀប Free — វិភាគ Script ក្នុង Browser និងបង្កើតរូប Cartoon ឥតគិតថ្លៃម្តងមួយឈុត (ប្រហែល 45 វិនាទីក្នុងមួយរូប) គុណភាពទាបជាង និងយឺតជាង។ ដាក់ Key ខាងលើដើម្បីបានរូបដូចមនុស្ស។'}{' '}
               សំឡេងខ្មែរ Piseth/Sreymom ដូចមុន។
             </p>

@@ -222,6 +222,14 @@ export const SlideTimeline: React.FC<SlideTimelineProps> = ({
                     {String(idx + 1).padStart(2, '0')} · {slide.duration.toFixed(1)}s
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {slide.imageProvider && slide.imageProvider !== 'user' && (
+                      <span
+                        title={slide.imageErrorNote || (slide.imageProvider === 'gemini' ? 'រូប Gemini' : 'រូប Free')}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${slide.imageProvider === 'gemini' ? 'bg-sky-500/80 text-white' : 'bg-amber-500/85 text-black'}`}
+                      >
+                        {slide.imageProvider === 'gemini' ? 'Gemini' : 'Free'}
+                      </span>
+                    )}
                     {Boolean(voicedSlideIds[slide.id]) && (
                       <Mic className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     )}

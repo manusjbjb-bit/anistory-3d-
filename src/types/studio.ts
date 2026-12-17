@@ -479,6 +479,10 @@ export interface SlideItem {
   customImageStyle?: 'humanlike' | 'cartoon3d' | 'user';
   // Hash of the prompt the AI image was generated from; mismatch = stale.
   customImagePromptKey?: string;
+  /** Which provider actually made the current AI image. */
+  imageProvider?: 'gemini' | 'pollinations' | 'user';
+  /** Khmer Gemini failure reason kept visible on Free-fallback slides. */
+  imageErrorNote?: string;
   textAnimation: TextAnimationType;
   cameraMotion: CameraMotionType;
   transition: TransitionType;

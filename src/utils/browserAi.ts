@@ -679,6 +679,56 @@ function buildLocalScriptAnalysis(
     });
   }
 
+  // Protagonist registration (fixed 2026-12-18 real-key test): a named
+  // hero who simply starts every line («ដារ៉ាដើរ… / ដារ៉ាអង្គុយ… /
+  // ដារ៉ារត់…») was never registered because he matched no role pattern —
+  // only «ជីដូន» was, so she became primary/speaker and prompts lost him.
+  // Detect (a) common Cambodian given names anywhere in the script and
+  // (b) a repeated line-initial subject via common prefixes of line
+  // starts, then register them as named actors (first position wins).
+  const COMMON_NAMES: Array<[string, string]> = [
+    ['ដារ៉ា', 'male_young'], ['សុខា', 'male_young'], ['វិសាល', 'child'],
+    ['មាលី', 'female_young'], ['នារី', 'female_young'], ['ចន្ទី', 'female_young'],
+    ['ស្រីមុំ', 'female_young'], ['ភារម្យ', 'male_young'], ['រតនា', 'female_young'],
+    ['សុភា', 'female_young'], ['វណ្ណា', 'male_young'], ['ចំរើន', 'male_young'],
+    ['កញ្ញា', 'female_young'], ['បុប្ផា', 'female_young'], ['សំណាង', 'male_young'],
+  ];
+  for (const [name, archetype] of COMMON_NAMES) {
+    if (fullText.includes(name) && !namedActors.has(name)) {
+      namedActors.set(name, { id: `char_${hashText(name).toString(36)}`, name, archetype });
+    }
+  }
+  const SUBJECT_STOP = /^(ពេល|នៅ|ក្នុង|លើ|ក្រោម|មុខ|ក្រោយ|ថ្ងៃ|យប់|ព្រឹក|ល្ងាច|បន្ទាប់|រួច|ហើយ|តែ|បើ|ដោយ|ជាមួយ|សម្រាប់|ពី|ទៅ|មក|នេះ|នោះ|គាត់|គេ|ខ្ញុំ|យើង|ផ្ទះ|ផ្សារ|សាលា|ព្រៃ|ភូមិ|ទីក្រុង|រឿង|ឈុត|ជីដូន|យាយ|ម្តាយ|ម្ដាយ|ឪពុក|លោកតា|លោកគ្រូ|អ្នកគ្រូ|ក្មេង|សិស្ស|ព្រះ|ស្តេច|ស្ដេច)/;
+  const lineStarts = rawLines.map((l) => l.replace(/^[«»"“”'\s]+/, ''));
+  const prefixCounts = new Map<string, number>();
+  for (let i = 0; i < lineStarts.length; i++) {
+    for (let j = i + 1; j < lineStarts.length; j++) {
+      let k = 0;
+      while (k < lineStarts[i].length && k < lineStarts[j].length && lineStarts[i][k] === lineStarts[j][k]) k++;
+      // Candidate = common prefix trimmed back to a plausible name length.
+      for (let len = Math.min(k, 12); len >= 3; len--) {
+        const cand = lineStarts[i].slice(0, len).trim();
+        if (!/^[\u1780-\u17FF]+$/.test(cand) || SUBJECT_STOP.test(cand)) continue;
+        const starts = lineStarts.filter((l) => l.startsWith(cand)).length;
+        if (starts >= 2) prefixCounts.set(cand, Math.max(prefixCounts.get(cand) || 0, starts));
+        break;
+      }
+    }
+  }
+  // Longest repeated subject that is not already a role/named actor and
+  // whose following characters differ per line (name + different verbs).
+  const repeatedSubject = [...prefixCounts.entries()]
+    .filter(([name]) => !namedActors.has(name) && ![...namedActors.keys()].some((n) => n.includes(name)) && !new RegExp(`(ទន្សាយ|អណ្តើក|ឆ្មា|ឆ្កែ)\\s*${name}`).test(fullText))
+    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0];
+  if (repeatedSubject) {
+    const femaleCue = new RegExp(`${repeatedSubject}[^។]{0,40}(នាង|ក្មេងស្រី|កូនស្រី|បងស្រី)`).test(fullText);
+    namedActors.set(repeatedSubject, {
+      id: `char_${hashText(repeatedSubject).toString(36)}`,
+      name: repeatedSubject,
+      archetype: femaleCue ? 'female_young' : 'male_young',
+    });
+  }
+
   const detectActorsInLine = (line: string): Actor[] => {
     const found: Actor[] = [];
     const pushUnique = (item: Actor) => {
@@ -1511,6 +1561,7 @@ USER'S DIRECTION (most important): «ដូចមនុស្ស» — images mu
 - Locked identity: each character keeps the exact same face, age, hair, skin tone, body type and clothing in EVERY slide. Write faceDescription/hairstyle/clothing as precise, repeatable English appearance text.
 - Anti-repeat: every slide MUST visibly differ from the other slides — different background/location details, different action and body pose, different emotion/facial expression, and a different camera framing/composition. If the script truly stays in one place, change the camera angle, foreground props, character positions, lighting and time cues so no two frames look alike.
 - Backgrounds must match the script moment, Cambodian architecture/clothing/era, and the time of day implied by the text.
+- imagePrompt per slide MUST start with 'MUST SHOW:' naming every visible character (protagonist first, with appearance) and every required prop/place element from that slide's text (basket, seller, wooden house, rain, umbrella, school…); a scene whose main subject or props are missing is a failure. If a named protagonist is missing from the registry, add them FIRST in characters.
 - imagePrompt per slide: one complete English prompt for a 16:9 photorealistic film still naming the locked characters with their appearance, the exact action, the emotion, the specific background, lighting, and camera framing. No text/watermark/cartoon words as positive style.
 
 RULES:
