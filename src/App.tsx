@@ -1119,7 +1119,9 @@ export default function App() {
     voiceQueueCancelRef.current = true;
     audioEngineRef.current?.clearStoryNarration();
     character3DRef.current?.clearRigCache();
-    const targetBible = meta?.productionBible ?? DEFAULT_HOTEL_PRODUCTION_BIBLE;
+    // A new imported story must never inherit the bundled hotel cast. Only reconcile
+    // against a Production Bible explicitly returned for this story.
+    const targetBible = meta?.productionBible ?? null;
     const reconciledSlides = reconcileSlidesWithCharacterReferences(newSlides, targetBible);
     setStoryNarrationDuration(null);
     setSlides(reconciledSlides);
