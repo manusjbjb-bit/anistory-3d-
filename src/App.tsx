@@ -58,9 +58,11 @@ import { Character3DRenderer } from './utils/character3DEngine';
 import { deriveProductionBibleFromSlides } from './utils/productionQc';
 import {
   BrowserAiError,
-  regenerateShotFree,
+  GEMINI_KEY_CHANGED_EVENT,
+  getStoredGeminiApiKey,
+  regenerateShotAuto,
   synthesizeKhmerVoice,
-  visualQcFree,
+  visualQcAuto,
 } from './utils/browserAi';
 import {
   buildSlideImagePrompt,
@@ -68,6 +70,7 @@ import {
   generateSceneImage,
   isImageQueueCancelled,
   slideImagePromptKey,
+  type SceneImageMode,
 } from './utils/sceneImage';
 
 const STORAGE_SLIDES_KEY = 'room7_video_slides_v2';
@@ -202,6 +205,14 @@ export default function App() {
   const [isDailyQuotaError, setIsDailyQuotaError] = useState(false);
   const [useDeviceVoice, setUseDeviceVoice] = useState(false);
   const [autoImageStatus, setAutoImageStatus] = useState<string | null>(null);
+  // Gemini mode is active only while a key is saved in this browser's
+  // localStorage. Track presence (never the key value) for the badge and
+  // for choosing human-like vs free-cartoon image generation.
+  const [hasGeminiKey, setHasGeminiKey] = useState<boolean>(
+    () => getStoredGeminiApiKey().length > 0
+  );
+  const [analysisNotice, setAnalysisNotice] = useState<string | null>(null);
+  const prevHasGeminiKeyRef = useRef(hasGeminiKey);
   // Free-image auto-generation is armed by a user action (Auto Generate /
   // regenerate) or by reopening the user's own saved project — never by
   // merely loading the bundled demo seed.
@@ -213,6 +224,30 @@ export default function App() {
   const autoImageSessionRef = useRef<Set<string>>(new Set());
   const autoImageEpochRef = useRef(0);
   const autoImageRetryTimerRef = useRef<number | null>(null);
+
+  // Saving/removing the key in the Script modal updates the mode badge at
+  // once. Adding a key is a user action, so existing slides regenerate in
+  // the human-like Gemini style; removing it returns to free mode. The
+  // untouched demo seed still never auto-generates on page load.
+  useEffect(() => {
+    const sync = () => setHasGeminiKey(getStoredGeminiApiKey().length > 0);
+    window.addEventListener(GEMINI_KEY_CHANGED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.removeEventListener(GEMINI_KEY_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('focus', sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevHasGeminiKeyRef.current === hasGeminiKey) return;
+    prevHasGeminiKeyRef.current = hasGeminiKey;
+    autoImageSessionRef.current.clear();
+    setAutoImageArmed(true);
+    setAutoImageRetryTick((t) => t + 1);
+  }, [hasGeminiKey]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -373,10 +408,12 @@ export default function App() {
     }
   }, [slides]);
 
-  // Automatic per-scene 3D animation images: every slide without a current
-  // AI image gets one generated FREE (no API key) from its exact script
-  // moment, sequentially at ~45s per image, so slides never stay on a
-  // photorealistic photo. User uploads are never replaced.
+  // Automatic per-scene AI images: with a saved Gemini key every slide gets
+  // a photorealistic human-like image whose image AND background change
+  // with its script moment («ដូចមនុស្ស»); without a key the free provider
+  // generates cartoon stills sequentially at ~45s per image. Still images
+  // with action-matched camera motion — not true character movement.
+  // User uploads are never replaced.
   //
   // Fixed 2026-12-17 after the live test found the old loop kept counting
   // "/18" for the demo project after a new 3-slide story replaced it and
@@ -392,11 +429,20 @@ export default function App() {
     if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
     if (autoImageRunningRef.current) return;
     const epoch = autoImageEpochRef.current;
+    const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
+    const desiredStyle = hasGeminiKey ? 'humanlike' : 'cartoon3d';
     const pending = slides
       .map((sl, idx) => ({
         sl,
         idx,
-        key: slideImagePromptKey(sl, idx, settings.aspectRatio, productionBible),
+        key: slideImagePromptKey(
+          sl,
+          idx,
+          settings.aspectRatio,
+          productionBible,
+          imageMode,
+          slides.length
+        ),
       }))
       .filter(
         ({ sl, key }) =>
@@ -404,7 +450,7 @@ export default function App() {
           sl.customImageStyle !== 'user' &&
           !autoImageSessionRef.current.has(`${sl.id}:${key}`) &&
           (!sl.customImageUrl ||
-            sl.customImageStyle !== 'cartoon3d' ||
+            sl.customImageStyle !== desiredStyle ||
             sl.customImagePromptKey !== key)
       );
     if (pending.length === 0) return;
@@ -417,14 +463,24 @@ export default function App() {
           const { sl, idx, key } = pending[i];
           autoImageSessionRef.current.add(`${sl.id}:${key}`);
           setAutoImageStatus(
-            `កំពុងបង្កើតរូប 3D ឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
+            hasGeminiKey
+              ? `Gemini កំពុងបង្កើតរូបដូចមនុស្ស ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · រូប និង Background ប្ដូរតាម Script`
+              : `កំពុងបង្កើតរូប Free ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
           );
           try {
-            const prompt = buildSlideImagePrompt(sl, idx, settings.aspectRatio, productionBible);
+            const prompt = buildSlideImagePrompt(
+              sl,
+              idx,
+              settings.aspectRatio,
+              productionBible,
+              imageMode,
+              slides.length
+            );
             let seed = idx * 7919 + 13;
             for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
-            const url = await generateSceneImage(prompt, settings.aspectRatio, {
+            const result = await generateSceneImage(prompt, settings.aspectRatio, {
               seed,
+              mode: imageMode,
               onStatus: (msg) => {
                 if (epoch === autoImageEpochRef.current) {
                   setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`);
@@ -432,16 +488,23 @@ export default function App() {
               },
             });
             if (epoch !== autoImageEpochRef.current) return;
-            if (!url.startsWith('data:image/')) {
-              throw new Error('free image provider returned a non-image result');
+            if (!result.url.startsWith('data:image/')) {
+              throw new Error('image provider returned a non-image result');
             }
+            // Mark the ACTUAL provider's style: a Pollinations fallback in
+            // Gemini mode stays 'cartoon3d' (desired-style mismatch), so
+            // Gemini is retried on next load/regenerate instead of the
+            // fallback being accepted as human-like.
             setSlides((prev) =>
               prev.map((cur) =>
                 cur.id === sl.id && cur.customImageStyle !== 'user'
                   ? {
                       ...cur,
-                      customImageUrl: url,
-                      customImageStyle: 'cartoon3d' as const,
+                      customImageUrl: result.url,
+                      customImageStyle:
+                        result.provider === 'gemini'
+                          ? ('humanlike' as const)
+                          : ('cartoon3d' as const),
                       customImagePromptKey: key,
                     }
                   : cur
@@ -485,6 +548,7 @@ export default function App() {
     showScriptModal,
     autoImageArmed,
     autoImageRetryTick,
+    hasGeminiKey,
   ]);
 
   useEffect(() => {
@@ -1201,9 +1265,11 @@ export default function App() {
       filmGrain?: boolean;
       show3DCharacters?: boolean;
       productionBible?: ProductionBible;
+      analysisNotice?: string;
     }
   ) => {
     stopPlayback();
+    setAnalysisNotice(meta?.analysisNotice || null);
     voiceQueueCancelRef.current = true;
     audioEngineRef.current?.clearStoryNarration();
     character3DRef.current?.clearRigCache();
@@ -1296,14 +1362,14 @@ export default function App() {
       const target = slides[index];
       if (!target || regeneratingSlideId) return null;
       setRegeneratingSlideId(target.id);
-      // Regenerating a shot is a user action: arm free-image generation so
+      // Regenerating a shot is a user action: arm image generation so
       // the re-directed slide gets its new image even on the demo seed.
       setAutoImageArmed(true);
       try {
         const activeBible =
           productionBible ||
           deriveProductionBibleFromSlides(slides, settings.title, settings.storyGenre);
-        const data = (await regenerateShotFree({
+        const data = (await regenerateShotAuto({
           slide: target as unknown as Record<string, unknown> & { text: string },
           slideIndex: index,
           totalSlides: slides.length,
@@ -1322,7 +1388,9 @@ export default function App() {
           cameraMotion?: CameraMotionType;
           stageDirection?: StageDirection;
           production?: ShotProductionSheet;
+          notice?: string;
         };
+        if (data.notice) setAnalysisNotice(data.notice);
         const updatedSlide: SlideItem = {
           ...target,
           ...(data.sceneId && SCENE_ASSETS.some((sc) => sc.id === data.sceneId)
@@ -1353,7 +1421,8 @@ export default function App() {
     [productionBible, regeneratingSlideId, settings.storyGenre, settings.title, slides]
   );
 
-  // Capture a slide frame for honest manual visual QC (no-key mode: no vision model, never a fake PASS)
+  // Capture a slide frame for visual QC: Gemini vision with a saved key,
+  // honest manual QC without one — never a fake PASS either way.
   const inspectShotVisually = useCallback(
     async (index: number, slideToInspect: SlideItem): Promise<VisualQcResult | null> => {
       const snapshotUrl = captureSlideSnapshot(index, slideToInspect);
@@ -1378,7 +1447,7 @@ export default function App() {
             : ''),
       ].filter(Boolean);
 
-      const data = (await visualQcFree({
+      const data = (await visualQcAuto({
         imageBase64: snapshotUrl,
         scriptText: slideToInspect.text,
         expectedLocation: slideToInspect.production?.location || slideToInspect.sceneId,
@@ -1624,9 +1693,18 @@ export default function App() {
         >
           ស្ទូឌីយោវីដេអូខ្មែរ
         </a>
-        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0">
-          មិនប្រើ Gemini key · Free
-        </span>
+        <button
+          type="button"
+          onClick={() => setShowScriptModal(true)}
+          aria-label="របៀបបង្កើតរូប៖ ចុចដើម្បីបញ្ចូល ឬកែ Gemini key ក្នុងផ្ទាំង Script"
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[10px] sm:text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+            hasGeminiKey
+              ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+              : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+          }`}
+        >
+          {hasGeminiKey ? 'Gemini · រូបដូចមនុស្ស' : 'Free · មិនប្រើ key'}
+        </button>
 
         {/* Zone 2: Concise single-line navigation links (Desktop) */}
         <nav
@@ -1693,6 +1771,20 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {analysisNotice && (
+        <div className="flex items-start gap-2 px-3.5 py-2 bg-amber-500/10 border-b border-amber-400/30 text-amber-200 text-xs leading-relaxed shrink-0">
+          <span className="flex-1">{analysisNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAnalysisNotice(null)}
+            aria-label="បិទសារជូនដំណឹង"
+            className="shrink-0 px-1.5 py-0.5 rounded border border-amber-400/40 text-amber-200 cursor-pointer"
+          >
+            បិទ
+          </button>
+        </div>
+      )}
 
       {/* Main Studio Workspace */}
       <main id="studio" className="flex-1 flex flex-col lg:flex-row min-h-0 pb-[64px] lg:pb-0">
@@ -2031,7 +2123,7 @@ export default function App() {
                       show3DCharacters: true,
                     })
                   }
-                  aria-label="ប្តូររវាងរូប AI 3D Animation និងតួអង្គ 3D"
+                  aria-label="ប្តូររវាងរូប AI តាម Script (រូបភាព + ចលនាកាមេរ៉ា) និងតួអង្គ 3D"
                   className={`inline-flex items-center gap-1.5 px-2.5 min-h-[38px] sm:min-h-[34px] text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     (settings.visualMode || 'ai3d') === 'ai3d'
                       ? 'bg-rose-600/20 border-rose-500/50 text-rose-200'
@@ -2041,7 +2133,9 @@ export default function App() {
                   <Box className="w-3.5 h-3.5" />
                   <span>
                     {(settings.visualMode || 'ai3d') === 'ai3d'
-                      ? 'រូប AI 3D'
+                      ? hasGeminiKey
+                        ? 'រូបដូចមនុស្ស'
+                        : 'រូប AI Free'
                       : 'តួអង្គ 3D'}
                   </span>
                 </button>

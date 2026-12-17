@@ -721,7 +721,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                       [
                         {
                           key: `img-${activeShotSlide.id}`,
-                          title: 'Image Generation Prompt (3D Cartoon Still Frame)',
+                          title: 'Image Generation Prompt (តាម Script ឈុតនេះ)',
                           value: activeShotProd.imagePrompt,
                         },
                         {
@@ -731,7 +731,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                         },
                         {
                           key: `neg-${activeShotSlide.id}`,
-                          title: 'Negative Prompt (Consistency & Anti-Realism Guard)',
+                          title: 'Negative Prompt (Consistency Guard)',
                           value: activeShotProd.negativePrompt,
                         },
                       ] as const
@@ -1053,7 +1053,7 @@ export const ProductionStudioModal: React.FC<ProductionStudioModalProps> = ({
                 </div>
                 <ul className="text-xs text-zinc-300 space-y-1.5 leading-relaxed list-disc pl-5">
                   <li>
-                    <strong className="text-white">Universal 3D Acting Engine & Manual Visual QC (១០០% ឥតគិតថ្លៃ មិនប្រើ key)៖</strong> បន្ថែមពីលើចលនា 3D ដែលបានកំណត់ជាមុន ប្រព័ន្ធឥឡូវមានម៉ាស៊ីន <span className="text-zinc-100">Parametric Skeletal Keyframe Animation</span> (បង្កើតចលនាឆ្អឹងថ្មីៗតាម Script ដោយស្វ័យប្រវត្តិ) + <span className="text-zinc-100">Procedural 3D Prop Composer</span> (បង្កើតវត្ថុកាន់ថ្មីៗ) + <span className="text-zinc-100">Manual Visual QC</span> ដែលបង្ហាញរូបភាព 3D ពិតប្រាកដឱ្យពិនិត្យដោយភ្នែក និងជួសជុល (បង្កើតរូបថ្មីឥតគិតថ្លៃ) មុនបន្តទៅឈុតបន្ទាប់។
+                    <strong className="text-white">រូបតាម Script + Visual QC៖</strong> មាន Gemini key = រូបដូចមនុស្សប្ដូរតាមឈុត និង Gemini ពិនិត្យរូប; គ្មាន key = រូប Free និងពិនិត្យដោយភ្នែក។ បន្ថែមពីលើចលនា 3D ដែលបានកំណត់ជាមុន ប្រព័ន្ធឥឡូវមានម៉ាស៊ីន <span className="text-zinc-100">Parametric Skeletal Keyframe Animation</span> (បង្កើតចលនាឆ្អឹងថ្មីៗតាម Script ដោយស្វ័យប្រវត្តិ) + <span className="text-zinc-100">Procedural 3D Prop Composer</span> (បង្កើតវត្ថុកាន់ថ្មីៗ) + <span className="text-zinc-100">Manual Visual QC</span> ដែលបង្ហាញរូបភាពពិតប្រាកដឱ្យពិនិត្យ និងជួសជុល (បង្កើតឈុតថ្មី) មុនបន្តទៅឈុតបន្ទាប់។ រូបភាពមានចលនាកាមេរ៉ា មិនមែនវីដេអូតួអង្គធ្វើចលនាពិតទេ។
                   </li>
                   <li>
                     <strong className="text-white">ដែនកំណត់នៃ Three.js ធៀបនឹង AI Video Diffusion៖</strong> Three.js អាចបង្កើតពិភព 3D, វត្ថុ និងចលនាឆ្អឹងស្វ័យប្រវត្តិបានលឿន និងឥតគិតថ្លៃក្នុង Browser ប៉ុន្តែសម្រាប់ចលនាមនុស្សកម្រិតភាពយន្តស្មុគស្មាញខ្លាំង (ដូចជាការបត់សម្លៀកបំពាក់ ឬទឹកហូរប្រាកដនិយម) ត្រូវការម៉ាស៊ីន AI Video Generation ខាងក្រៅ (ដូចជា Veo / Kling / Runway)។ ស្ទូឌីយោនេះបង្កើត <span className="text-zinc-100">Image Prompt, Image-to-Video Prompt និង Negative Prompt</span> ពេញលេញគ្រប់ឈុតរួចជាស្រេចសម្រាប់នាំទៅប្រើបន្ត។

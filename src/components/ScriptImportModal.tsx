@@ -8,7 +8,7 @@ import {
   SCENE_ASSETS,
   STORY_GENRE_LABELS,
 } from '../data/storySlides';
-import { parseScriptFree } from '../utils/browserAi';
+import { getStoredGeminiApiKey, parseScriptAuto, saveGeminiApiKey } from '../utils/browserAi';
 import type {
   AmbientMood,
   CameraMotionType,
@@ -43,6 +43,7 @@ interface ScriptImportModalProps {
       filmGrain?: boolean;
       show3DCharacters?: boolean;
       productionBible?: ProductionBible;
+      analysisNotice?: string;
     }
   ) => Promise<void> | void;
 }
@@ -287,6 +288,11 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   const [lockHotelReferenceCast, setLockHotelReferenceCast] = useState(false);
   const [statusStep, setStatusStep] = useState<'idle' | 'parsing' | 'voicing'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Gemini key: stored ONLY in this browser's localStorage, sent only to
+  // Google's Gemini API. Empty = free mode. Never logged or committed.
+  const [geminiApiKey, setGeminiApiKey] = useState<string>(() => getStoredGeminiApiKey());
+  const [parseStatus, setParseStatus] = useState<string | null>(null);
+  const hasGeminiKey = geminiApiKey.trim().length > 0;
 
   useEffect(() => {
     if (isOpen) {
@@ -296,6 +302,8 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
       setRawScript(combined);
       setErrorMsg(null);
       setStatusStep('idle');
+      setParseStatus(null);
+      setGeminiApiKey(getStoredGeminiApiKey());
     }
   }, [isOpen, currentSlides]);
 
@@ -313,12 +321,21 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
     if (!rawScript.trim() || isBusy) return;
     setErrorMsg(null);
     setStatusStep('parsing');
+    setParseStatus(
+      hasGeminiKey
+        ? 'Gemini កំពុងវិភាគ Script និងរៀបរូបដូចមនុស្សតាមឈុត…'
+        : 'កំពុងវិភាគ Script ក្នុង Browser (Free)…'
+    );
+    // Persist the key before parsing so image generation uses the same one.
+    saveGeminiApiKey(geminiApiKey);
 
     try {
-      const data = await parseScriptFree({
+      const data = await parseScriptAuto({
         script: rawScript.trim(),
         genre: selectedGenre,
         lockedCharacters: lockHotelReferenceCast ? LOCKED_HOTEL_CHARACTERS : [],
+        apiKey: geminiApiKey,
+        onStatus: setParseStatus,
       });
 
       const rawSlides = Array.isArray(data.slides) ? data.slides : [];
@@ -436,19 +453,23 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 faceDescription:
                   typeof c.faceDescription === 'string' && c.faceDescription.trim()
                     ? c.faceDescription.trim()
-                    : 'Expressive 3D cartoon eyes, soft rounded cheeks, clean brows',
+                    : hasGeminiKey
+                      ? 'Natural human face, expressive brown eyes, clean brows, realistic skin'
+                      : 'Expressive 3D cartoon eyes, soft rounded cheeks, clean brows',
                 hairstyle:
                   typeof c.hairstyle === 'string' && c.hairstyle.trim()
                     ? c.hairstyle.trim()
-                    : 'Stylized 3D cartoon dark hair',
+                    : hasGeminiKey ? 'Natural dark hair with realistic strands' : 'Stylized 3D cartoon dark hair',
                 clothing:
                   typeof c.clothing === 'string' && c.clothing.trim()
                     ? c.clothing.trim()
-                    : `${costume} 3D cartoon outfit`,
+                    : hasGeminiKey ? `${costume} everyday clothing` : `${costume} 3D cartoon outfit`,
                 bodyProportions:
                   typeof c.bodyProportions === 'string' && c.bodyProportions.trim()
                     ? c.bodyProportions.trim()
-                    : 'Balanced stylized 3D animated feature-film proportions',
+                    : hasGeminiKey
+                      ? 'Natural human body proportions'
+                      : 'Balanced stylized 3D animated feature-film proportions',
                 skinTone:
                   typeof c.skinTone === 'string' && c.skinTone.trim()
                     ? c.skinTone.trim()
@@ -460,7 +481,9 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 referencePrompt:
                   typeof c.referencePrompt === 'string' && c.referencePrompt.trim()
                     ? c.referencePrompt.trim()
-                    : `High-quality 3D cartoon character turnaround sheet of ${appearance.name}, Pixar/DreamWorks animation quality`,
+                    : hasGeminiKey
+                      ? `Photorealistic character reference photo of ${appearance.name}, real human, natural skin and hair, plain background, no text`
+                      : `High-quality 3D cartoon character turnaround sheet of ${appearance.name}, Pixar/DreamWorks animation quality`,
                 appearance,
               }
         );
@@ -480,11 +503,11 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           description:
             typeof loc.description === 'string' && loc.description.trim()
               ? loc.description.trim()
-              : `Detailed cinematic 3D cartoon environment (${sceneIdVal})`,
+              : `Detailed cinematic environment (${sceneIdVal})`,
           lighting:
             typeof loc.lighting === 'string' && loc.lighting.trim()
               ? loc.lighting.trim()
-              : 'Cinematic natural 3D lighting and shadows',
+              : 'Cinematic natural lighting and shadows',
           atmosphere:
             typeof loc.atmosphere === 'string' && loc.atmosphere.trim()
               ? loc.atmosphere.trim()
@@ -811,6 +834,10 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
         filmGrain: isHorror,
         show3DCharacters: enable3DCharacters,
         productionBible,
+        analysisNotice:
+          typeof data.fallbackNotice === 'string' && data.fallbackNotice.trim()
+            ? data.fallbackNotice.trim()
+            : undefined,
       });
     } catch (err: unknown) {
       setErrorMsg(
@@ -1015,19 +1042,66 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
           <p className="text-xs text-zinc-400 leading-relaxed">
             ប្រើបានគ្រប់ប្រភេទ Script — ចុច{' '}
             <span className="text-zinc-100 font-semibold">Auto Generate</span>{' '}
-            ដើម្បីបង្កើត<span className="text-rose-300 font-medium">តួអង្គ 3D Animation</span> (មានចលនាមាត់ ភ្នែក និងកាយវិការដៃតាមអារម្មណ៍) រូបភាពឈុត និងសំឡេងខ្មែរតាមតួអង្គស្វ័យប្រវត្តិ។
+            ដើម្បីបង្កើតរូបភាពតាមឈុត (រូប និង Background ប្ដូរតាម Script) និងសំឡេងខ្មែរតាមតួអង្គស្វ័យប្រវត្តិ។
+            រូបភាពមានចលនាកាមេរ៉ា (Zoom/Pan តាមសកម្មភាព) មិនមែនវីដេអូតួអង្គធ្វើចលនាពិតទេ។
           </p>
 
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.07] px-3.5 py-3 space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+          <div
+            className={`rounded-lg border px-3.5 py-3 space-y-2 ${
+              hasGeminiKey
+                ? 'border-sky-500/30 bg-sky-500/[0.07]'
+                : 'border-emerald-500/30 bg-emerald-500/[0.07]'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 text-xs font-semibold ${
+                hasGeminiKey ? 'text-sky-300' : 'text-emerald-300'
+              }`}
+            >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              មិនប្រើ Gemini key · Free ទាំងស្រុង
+              {hasGeminiKey
+                ? 'Gemini · រូបដូចមនុស្ស (ប្ដូររូប និង Background តាម Script)'
+                : 'Free · មិនប្រើ key'}
             </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-zinc-300">
+                Gemini API Key (ដាក់នៅទីនេះ — រក្សាទុកតែក្នុងទូរស័ព្ទ/Browser នេះប៉ុណ្ណោះ)
+              </span>
+              <span className="flex items-center gap-2">
+                <input
+                  type="password"
+                  autoComplete="off"
+                  disabled={isBusy}
+                  value={geminiApiKey}
+                  onChange={(e) => setGeminiApiKey(e.target.value)}
+                  onBlur={() => saveGeminiApiKey(geminiApiKey)}
+                  placeholder="បិទភ្ជាប់ Gemini API Key នៅទីនេះ (ទទេ = Free)"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm text-zinc-100 bg-[#0A0A0E] border border-white/[0.12] rounded-lg focus:outline-none focus:border-sky-500 disabled:opacity-60"
+                />
+                {hasGeminiKey && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setGeminiApiKey('');
+                      saveGeminiApiKey('');
+                    }}
+                    className="shrink-0 px-2.5 py-2 text-[11px] font-medium text-zinc-300 border border-white/[0.12] rounded-lg hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
+                  >
+                    លុប Key
+                  </button>
+                )}
+              </span>
+            </label>
             <p className="text-[11px] leading-relaxed text-zinc-400">
-              មិនចាំបាច់បញ្ចូល Key ទេ។ វិភាគ Script ក្នុង browser, រូប 3D Cartoon
-              បង្កើតឥតគិតថ្លៃម្តងមួយឈុត (ប្រហែល 45 វិនាទីក្នុងមួយរូប) និងសំឡេងខ្មែរ
-              Piseth/Sreymom ដូចមុន។
+              {hasGeminiKey
+                ? 'មាន Key៖ Gemini វិភាគ Script ហើយបង្កើតរូបដូចមនុស្សពិត ដែលរូប សកម្មភាព អារម្មណ៍ Background និងកាមេរ៉ាប្ដូរគ្រប់ឈុតតាម Script (តួអង្គរក្សាមុខ/សម្លៀកបំពាក់ដដែល)។ ប្រើ quota ប្រហែល 1 រូបក្នុងមួយឈុត + ការវិភាគ Script។ បើ quota/Key/model មានបញ្ហា ឈុតនោះនឹងប្រើរូប Free ជំនួសសិន ហើយសាក Gemini ម្តងទៀតពេលក្រោយ។'
+                : 'គ្មាន Key៖ ប្រើរបៀប Free — វិភាគ Script ក្នុង Browser និងបង្កើតរូប Cartoon ឥតគិតថ្លៃម្តងមួយឈុត (ប្រហែល 45 វិនាទីក្នុងមួយរូប) គុណភាពទាបជាង និងយឺតជាង។ ដាក់ Key ខាងលើដើម្បីបានរូបដូចមនុស្ស។'}{' '}
+              សំឡេងខ្មែរ Piseth/Sreymom ដូចមុន។
             </p>
+            {parseStatus && statusStep === 'parsing' && (
+              <p className="text-[11px] leading-relaxed text-sky-200">{parseStatus}</p>
+            )}
           </div>
 
           <textarea
@@ -1095,7 +1169,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 className="accent-rose-600 w-4 h-4 shrink-0"
               />
               <span>
-                បង្កើតតួអង្គ 3D Animation មានចលនានិយាយ និងកាយវិការតាមសាច់រឿង
+                បង្ហាញតួអង្គ 3D លើរូបភាព (របៀបតួអង្គ 3D)
               </span>
             </label>
 
@@ -1149,12 +1223,12 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
               {statusStep === 'parsing' ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>កំពុងវិភាគ Script & រៀបតួអង្គ 3D...</span>
+                  <span>{hasGeminiKey ? 'Gemini កំពុងវិភាគ Script...' : 'កំពុងវិភាគ Script (Free)...'}</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>Auto Generate (តួអង្គ 3D + សំឡេង)</span>
+                  <span>Auto Generate (រូបតាម Script + សំឡេង)</span>
                 </>
               )}
             </button>

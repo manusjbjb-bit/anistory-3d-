@@ -1,14 +1,35 @@
-// Per-scene Pixar-style 3D cartoon animation stills generated FREE with
-// no API key (Pollinations image provider). Each slide gets its OWN image
-// matching its exact characters, action, background and camera — instead
-// of the procedural doll world / repeated bundled background.
+// Per-scene AI stills. With a saved Gemini key (2026-12-18 user direction
+// «ប្រើ key Gemini … ប្ដូររូប and background តាម script ដូចមនុស្ស») Gemini is
+// PRIMARY and generates photorealistic human-like images whose image AND
+// background change with every script moment. Without a key — or when
+// Gemini quota/auth/model fails for a slide — the free Pollinations
+// provider generates Pixar-style cartoon stills instead. Each slide gets
+// its OWN image matching its exact characters, action, background and
+// camera. These are still images with camera motion, not true character
+// movement, and the UI labels them that way.
 import { SCENE_ASSETS } from '../data/storySlides';
 import type { CharacterArchetype, ProductionBible, SlideItem } from '../types/studio';
+import { getStoredGeminiApiKey } from './browserAi';
 
-// Bumped 2026-12-17 for the no-Gemini-key switch: slides generated under
-// the old Gemini-first flow (or stuck on quota/photorealistic fallbacks)
-// regenerate once through the free provider. User uploads never replaced.
-const SCENE_IMAGE_PROMPT_VERSION = 'free-no-key-v3';
+export type SceneImageMode = 'gemini-human' | 'free-cartoon';
+export type SceneImageProvider = 'gemini' | 'pollinations';
+
+export interface SceneImageResult {
+  url: string;
+  provider: SceneImageProvider;
+}
+
+export function currentSceneImageMode(): SceneImageMode {
+  return getStoredGeminiApiKey() ? 'gemini-human' : 'free-cartoon';
+}
+
+// Prompt/style versions per mode. Bumping the Gemini version makes every
+// existing cartoon/free slide regenerate in the human-like style once a
+// key is present. User uploads are never replaced.
+const SCENE_IMAGE_PROMPT_VERSION: Record<SceneImageMode, string> = {
+  'gemini-human': 'gemini-human-v4',
+  'free-cartoon': 'free-no-key-v3',
+};
 
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
   narrator: 'a Cambodian storyteller in his 40s with short black hair, wearing a dark shirt',
@@ -70,12 +91,15 @@ export function slideImagePromptKey(
   slide: SlideItem,
   slideIndex: number,
   aspectRatio: string,
-  bible: ProductionBible | null
+  bible: ProductionBible | null,
+  mode: SceneImageMode = currentSceneImageMode(),
+  totalSlides = 0
 ): string {
   const raw = [
-    SCENE_IMAGE_PROMPT_VERSION,
+    SCENE_IMAGE_PROMPT_VERSION[mode],
+    mode,
     aspectRatio,
-    buildSlideImagePrompt(slide, slideIndex, aspectRatio, bible),
+    buildSlideImagePrompt(slide, slideIndex, aspectRatio, bible, mode, totalSlides),
   ].join('|');
   let hash = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -84,9 +108,82 @@ export function slideImagePromptKey(
   return `img_${(hash >>> 0).toString(36)}`;
 }
 
+// Animal detection must be conservative: short Khmer animal words hide
+// inside unrelated words (ខ្លា in ខ្លាច "afraid", ទា in និទាន "narrator",
+// ស្វា in ស្វាគមន៍ "welcome"), so only the character name / profile /
+// characters-present are checked (never the full narration text), long
+// animal names may carry a name suffix (ទន្សាយសុខ, អណ្តើកចាស់), and short
+// ones must end at a boundary or a size/age suffix (កូនទា, ខ្លាចាស់).
+const ANIMAL_TERMS: Array<{ khmer: string; english: string; subject: string; long: boolean }> = [
+  { khmer: 'ទន្សាយ', english: 'rabbit|bunny', subject: 'a realistic rabbit', long: true },
+  { khmer: 'អណ្តើក', english: 'turtle|tortoise', subject: 'a realistic turtle', long: true },
+  { khmer: 'ក្របី', english: 'buffalo', subject: 'a realistic water buffalo', long: true },
+  { khmer: 'កង្កែប', english: 'frog', subject: 'a realistic frog', long: true },
+  { khmer: 'កណ្តុរ', english: 'mouse|rat', subject: 'a realistic mouse', long: true },
+  { khmer: 'ឆ្កែ', english: 'dog', subject: 'a realistic dog', long: false },
+  { khmer: 'ឆ្មា', english: 'cat', subject: 'a realistic cat', long: false },
+  { khmer: 'ដំរី', english: 'elephant', subject: 'a realistic elephant', long: false },
+  { khmer: 'ស្វា', english: 'monkey', subject: 'a realistic monkey', long: false },
+  { khmer: 'ពស់', english: 'snake', subject: 'a realistic snake', long: false },
+  { khmer: 'ខ្លា', english: 'tiger', subject: 'a realistic tiger', long: false },
+  { khmer: 'គោ', english: 'cow|ox', subject: 'a realistic cow', long: false },
+  { khmer: 'ជ្រូក', english: 'pig', subject: 'a realistic pig', long: false },
+  { khmer: 'មាន់', english: 'chicken|hen|rooster', subject: 'a realistic chicken', long: false },
+  { khmer: 'ទា', english: 'duck', subject: 'a realistic duck', long: false },
+  { khmer: 'ត្រី', english: 'fish', subject: 'a realistic fish', long: false },
+  { khmer: 'សេះ', english: 'horse', subject: 'a realistic horse', long: false },
+  { khmer: 'ពពែ', english: 'goat', subject: 'a realistic goat', long: false },
+];
+
+export function animalSubjectFor(slide: SlideItem, bible: ProductionBible | null): string {
+  const ids = [slide.characterId, slide.secondaryCharacterId, slide.tertiaryCharacterId].filter(
+    Boolean
+  ) as string[];
+  const profileText = (bible?.characters || [])
+    .filter((c) => ids.includes(c.id))
+    .map((c) => `${c.name} ${c.faceDescription} ${c.clothing}`)
+    .join(' ');
+  const haystack = `${slide.characterName || ''} ${profileText} ${slide.production?.charactersPresent?.join(' ') || ''}`;
+  for (const term of ANIMAL_TERMS) {
+    if (new RegExp(`\\b(?:${term.english})\\b`, 'i').test(haystack)) return term.subject;
+    const escaped = term.khmer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = term.long
+      ? new RegExp(`(^|[\\s«»"“”'(]|កូន|មេ)${escaped}`)
+      : new RegExp(
+          `(^|[\\s«»"“”'(]|កូន|មេ)${escaped}(?=$|[\\s«»"“”'.,!?។:;()]|ចាស់|ធំ|តូច|ញី|ឈ្មោល)`
+        );
+    if (pattern.test(haystack)) return term.subject;
+  }
+  return '';
+}
+
+/** Strip the opposite style's direction out of director/profile text so a
+ * cartoon-era production sheet cannot contaminate a human-like prompt
+ * (and vice versa). */
+function sanitizeStyleText(text: string, mode: SceneImageMode): string {
+  if (mode === 'gemini-human') {
+    return text
+      .replace(/pixar\/?dreamworks/gi, 'photorealistic cinema')
+      .replace(/3d cartoon( animation)?/gi, 'photorealistic')
+      .replace(/cartoon/gi, 'realistic')
+      .replace(/stylized 3d animated[^,.]*/gi, 'natural human proportions')
+      .replace(/not live-action,?\s*/gi, '')
+      .replace(/expressive (3d cartoon )?eyes/gi, 'natural expressive eyes')
+      .replace(/not photorealistic/gi, 'photorealistic')
+      .replace(/never (a )?real[- ]life human[^,.]*/gi, 'real human')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  return text
+    .replace(/photo-?realistic/gi, '3D cartoon animation')
+    .replace(/live-action( photo)?/gi, '3D cartoon animation')
+    .trim();
+}
+
 function profileClause(
   slide: SlideItem,
-  bible: ProductionBible | null
+  bible: ProductionBible | null,
+  mode: SceneImageMode
 ): string {
   const ids = [slide.characterId, slide.secondaryCharacterId, slide.tertiaryCharacterId].filter(
     Boolean
@@ -94,11 +191,13 @@ function profileClause(
   const profiles = (bible?.characters || []).filter((c) => ids.includes(c.id));
   if (profiles.length === 0) return '';
   return (
-    'LOCKED CHARACTER IDENTITY (same exact people in every scene, never redesign): ' +
+    'LOCKED CHARACTER IDENTITY (same exact face, age, hair, skin tone, body type and clothing in every scene, never redesign): ' +
     profiles
-      .map(
-        (c) =>
-          `${c.name} — ${c.age}, ${c.gender}, ${c.faceDescription}, ${c.hairstyle}, wearing ${c.clothing}, ${c.skinTone}, ${c.bodyProportions}`
+      .map((c) =>
+        sanitizeStyleText(
+          `${c.name} — ${c.age}, ${c.gender}, ${c.faceDescription}, ${c.hairstyle}, wearing ${c.clothing}, ${c.skinTone}, ${c.bodyProportions}`,
+          mode
+        )
       )
       .join('; ') +
     '.'
@@ -109,7 +208,9 @@ export function buildSlideImagePrompt(
   slide: SlideItem,
   slideIndex: number,
   aspectRatio: string,
-  bible: ProductionBible | null
+  bible: ProductionBible | null,
+  mode: SceneImageMode = currentSceneImageMode(),
+  totalSlides = 0
 ): string {
   const prod = slide.production;
   const scene = SCENE_ASSETS.find((s) => s.id === slide.sceneId);
@@ -118,20 +219,26 @@ export function buildSlideImagePrompt(
     ACTION_DIRECTION[slide.characterAction || 'talk'] || 'acting naturally in the scene';
   const noActor = (slide.characterAction || 'talk') === 'none';
   const framing = FRAMING_CYCLE[Math.abs(slideIndex) % FRAMING_CYCLE.length];
+  const human = mode === 'gemini-human';
+  const animal = human ? animalSubjectFor(slide, bible) : '';
+  const sceneLabel = totalSlides > 0 ? `scene ${slideIndex + 1} of ${totalSlides}` : `scene ${slideIndex + 1}`;
 
-  const parts: string[] = [
-    'High-quality cinematic 3D cartoon animation film still, Pixar/DreamWorks feature-film render, stylized 3D characters with expressive eyes, smooth subsurface-scattering skin, detailed hair strands, correct hands with five fingers.',
-    `This is scene ${slideIndex + 1} of the story — a UNIQUE moment, different composition, camera angle and background detail from every other scene. Never a generic or repeated image.`,
-    `Required shot composition: ${framing}. Production camera note (secondary): ${prod?.cameraAngle || 'cinematic eye-level framing'}. Keep this shot visibly different from adjacent scenes.`,
-  ];
+  const parts: string[] = human
+    ? [
+        animal
+          ? `Photorealistic cinematic film still, shot on a cinema camera with shallow depth of field. The animal characters are ${animal} with natural fur/shell/feathers and lifelike anatomy — realistic animals, never humans, never cartoon. Any human characters are real people with natural skin texture, realistic hair, natural hands with five fingers and lifelike facial expressions.`
+          : 'Photorealistic cinematic film still of real human people, shot on a cinema camera with shallow depth of field: natural skin texture with pores, realistic hair strands, natural hands with five fingers, lifelike facial expressions and body proportions. Cambodian people, clothing, architecture and era exactly as the script describes.',
+        `This is ${sceneLabel} of the story — a UNIQUE moment. The image AND the background must change according to this scene's script: background/location details, action and body pose, emotion, and camera framing must all visibly differ from every other scene. Never a generic or repeated image, never the same background twice.`,
+        `Required shot composition: ${framing}. Production camera note (secondary): ${prod?.cameraAngle || 'cinematic eye-level framing'}. Keep this framing visibly different from adjacent scenes.`,
+      ]
+    : [
+        'High-quality cinematic 3D cartoon animation film still, Pixar/DreamWorks feature-film render, stylized 3D characters with expressive eyes, smooth subsurface-scattering skin, detailed hair strands, correct hands with five fingers.',
+        `This is ${sceneLabel} of the story — a UNIQUE moment, different composition, camera angle and background detail from every other scene. Never a generic or repeated image.`,
+        `Required shot composition: ${framing}. Production camera note (secondary): ${prod?.cameraAngle || 'cinematic eye-level framing'}. Keep this shot visibly different from adjacent scenes.`,
+      ];
 
   if (prod?.imagePrompt && prod.imagePrompt.trim().length > 40) {
-    parts.push(
-      prod.imagePrompt
-        .replace(/photo-?realistic/gi, '3D cartoon animation')
-        .replace(/live-action( photo)?/gi, '3D cartoon animation')
-        .trim()
-    );
+    parts.push(sanitizeStyleText(prod.imagePrompt, mode));
   }
 
   if (!noActor) {
@@ -140,30 +247,40 @@ export function buildSlideImagePrompt(
       slide.secondaryArchetype && slide.secondaryArchetype !== 'none'
         ? ` A second character is present: ${ARCHETYPE_PERSON[slide.secondaryArchetype]}, reacting naturally.`
         : '';
+    const mainSubject = animal
+      ? `${animal}${name} (a realistic animal, not a human, not cartoon)`
+      : ARCHETYPE_PERSON[archetype] + name;
     parts.push(
-      `The main character is ${ARCHETYPE_PERSON[archetype]}${name}. Show this exact visible action and body pose: ${action}.${secondary}`
+      `The main character is ${mainSubject}. Show this exact visible action and body pose: ${action}.${secondary}`
     );
   } else {
     parts.push('No people in frame — an establishing shot of the place only, full of story detail.');
   }
 
   if (prod?.characterActions) {
-    parts.push(`The exact action happening in this frame is: ${prod.characterActions}.`);
+    parts.push(
+      `Exact action in this frame: ${sanitizeStyleText(prod.characterActions, mode)}.`
+    );
   }
-  if (prod?.facialExpressions) parts.push(`Facial expressions: ${prod.facialExpressions}.`);
+  if (prod?.facialExpressions) {
+    parts.push(`Facial expressions: ${sanitizeStyleText(prod.facialExpressions, mode)}.`);
+  }
   parts.push(
-    `Background / location (must match the story exactly, rich believable detail, foreground-midground-background depth): ${
-      prod?.backgroundDescription || prod?.location || scene?.labelKm || slide.sceneId
-    }.`
+    `Background / location (must match this scene's script moment exactly and differ from other scenes, rich believable detail, foreground-midground-background depth): ${sanitizeStyleText(
+      prod?.backgroundDescription || prod?.location || scene?.labelKm || slide.sceneId,
+      mode
+    )}.`
   );
   if (prod?.lighting) parts.push(`Lighting: ${prod.lighting}.`);
-  const identity = profileClause(slide, bible);
+  const identity = profileClause(slide, bible, mode);
   if (identity) parts.push(identity);
   parts.push(
     `Story moment for context only, do not render any text: "${slide.text}"`,
     'Authentic Cambodian characters, clothing, architecture and era exactly as the story describes.',
     `Composition for ${aspectRatio} video, main subject clearly visible and in motion, lower third slightly darker and uncluttered for subtitles.`,
-    'Absolutely no text, no subtitles, no captions, no watermark, no logo, no live-action photo, no flat 2D illustration, no anime, no primitive doll, no repeated stock background.'
+    human
+      ? 'Absolutely no text, no subtitles, no captions, no watermark, no logo, no cartoon, no Pixar style, no anime, no flat 2D illustration, no doll, no deformed hands, no extra fingers, no repeated stock background.'
+      : 'Absolutely no text, no subtitles, no captions, no watermark, no logo, no live-action photo, no flat 2D illustration, no anime, no primitive doll, no repeated stock background.'
   );
   return parts.join(' ');
 }
@@ -194,6 +311,8 @@ export interface SceneImageOptions {
   onStatus?: (message: string) => void;
   /** Internal/testing override for the free-tier spacing between starts. */
   spacingMs?: number;
+  /** Defaults to Gemini human-like when a key is saved, else free cartoon. */
+  mode?: SceneImageMode;
 }
 
 /** Thrown when queued/in-flight free-image work is abandoned because the
@@ -224,10 +343,14 @@ export function freeImagePrompt(prompt: string): string {
     .replace(/Story moment for context only[^"]*"[^"]*"/, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const head =
-    'Pixar DreamWorks 3D cartoon animation film still, stylized 3D rendered characters, ' +
-    'expressive eyes, cinematic lighting, NOT photorealistic, NOT live-action, no text, no watermark. ';
-  const markers = ['Locked characters', 'The main character is', 'Exact action', 'No people in frame'];
+  const humanLike = /photorealistic|real human/i.test(cleaned);
+  const head = humanLike
+    ? 'Photorealistic cinematic film still, real human people with natural skin and hair ' +
+      '(realistic animals stay animals), Cambodian setting, cinematic lighting, ' +
+      'NOT cartoon, NOT Pixar, no text, no watermark. '
+    : 'Pixar DreamWorks 3D cartoon animation film still, stylized 3D rendered characters, ' +
+      'expressive eyes, cinematic lighting, NOT photorealistic, NOT live-action, no text, no watermark. ';
+  const markers = ['The main character is', 'Exact action', 'No people in frame', 'LOCKED CHARACTER IDENTITY'];
   let start = -1;
   for (const marker of markers) {
     const idx = cleaned.indexOf(marker);
@@ -246,7 +369,139 @@ export function freeImagePrompt(prompt: string): string {
   return (head + body).slice(0, 650);
 }
 
-// Free no-key PRIMARY provider: Pollinations image API (CORS-enabled,
+
+// Gemini image provider (PRIMARY when a key is saved). Model chain from
+// the pre-removal implementation that worked on the user's key. The key is
+// read from localStorage at job start and sent only to Google's API in the
+// x-goog-api-key header — never logged, never in a URL.
+const GEMINI_IMAGE_MODELS = [
+  'gemini-3.1-flash-image',
+  'gemini-3.1-flash-lite-image',
+  'gemini-2.5-flash-image',
+];
+
+class GeminiImageError extends Error {
+  category: 'quota' | 'auth' | 'model' | 'busy' | 'failed';
+  constructor(category: GeminiImageError['category'], message: string) {
+    super(message);
+    this.name = 'GeminiImageError';
+    this.category = category;
+  }
+}
+
+async function generateViaGemini(
+  prompt: string,
+  aspectRatio: string,
+  signal: AbortSignal,
+  onStatus?: (message: string) => void
+): Promise<string> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiImageError('auth', 'គ្មាន Gemini key');
+  }
+  let lastError: GeminiImageError | null = null;
+  for (const model of GEMINI_IMAGE_MODELS) {
+    if (signal.aborted) throw new ImageQueueCancelledError();
+    onStatus?.('Gemini កំពុងបង្កើតរូបដូចមនុស្សតាម Script…');
+    const controller = new AbortController();
+    const onOuterAbort = () => controller.abort();
+    signal.addEventListener('abort', onOuterAbort, { once: true });
+    const timeout = setTimeout(() => controller.abort(), 180_000);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseModalities: ['IMAGE'],
+              imageConfig: { aspectRatio },
+            },
+          }),
+          signal: controller.signal,
+        }
+      );
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        // Non-JSON upstream body: handled by status below.
+      }
+      if (!res.ok) {
+        const apiMessage = String(
+          (data.error as Record<string, unknown> | undefined)?.message || ''
+        );
+        if (
+          res.status === 401 ||
+          res.status === 403 ||
+          /API_KEY_INVALID|API key not valid|PERMISSION_DENIED/i.test(apiMessage)
+        ) {
+          throw new GeminiImageError('auth', 'Gemini key មិនត្រឹមត្រូវ ឬគ្មានសិទ្ធិ');
+        }
+        if (res.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(apiMessage)) {
+          lastError = new GeminiImageError('quota', 'ដែនកំណត់ Gemini (quota) ពេញ');
+          continue;
+        }
+        if (res.status === 404 || /not found|not supported/i.test(apiMessage)) {
+          lastError = new GeminiImageError('model', 'Gemini image model មិនមានសម្រាប់ key នេះ');
+          continue;
+        }
+        if (res.status === 503 || /UNAVAILABLE|high demand|overloaded/i.test(apiMessage)) {
+          lastError = new GeminiImageError('busy', 'Gemini រវល់បណ្តោះអាសន្ន');
+          continue;
+        }
+        lastError = new GeminiImageError('failed', `Gemini បដិសេធសំណើ (${res.status})`);
+        continue;
+      }
+      const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+      const first = candidates[0] as Record<string, unknown> | undefined;
+      const content = first?.content as Record<string, unknown> | undefined;
+      const parts = Array.isArray(content?.parts) ? content.parts : [];
+      for (const part of parts) {
+        const inline = (part as Record<string, unknown>)?.inlineData as
+          | Record<string, unknown>
+          | undefined;
+        const base64 = typeof inline?.data === 'string' ? inline.data : '';
+        if (base64) {
+          const mimeType =
+            typeof inline?.mimeType === 'string' ? inline.mimeType : 'image/png';
+          // Decode check inside compress: a broken payload throws instead
+          // of being stored as a success.
+          return await compressToDataUrl(base64, mimeType);
+        }
+      }
+      lastError = new GeminiImageError('failed', 'Gemini មិនបានបញ្ជូនរូបមកវិញទេ');
+    } catch (err) {
+      if (signal.aborted || isImageQueueCancelled(err)) {
+        throw new ImageQueueCancelledError();
+      }
+      if (err instanceof GeminiImageError) {
+        if (err.category === 'auth') throw err;
+        lastError = err;
+        continue;
+      }
+      lastError = new GeminiImageError(
+        'busy',
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Gemini ចំណាយពេលយូរពេក'
+          : 'ភ្ជាប់ទៅ Gemini មិនបាន'
+      );
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', onOuterAbort);
+    }
+  }
+  throw lastError || new GeminiImageError('failed', 'Gemini បង្កើតរូបមិនបាន');
+}
+
+// Free no-key provider (primary without a key, fallback with one):
+// Pollinations image API (CORS-enabled,
 // verified 2026-12-17; anonymous tier allows ~1 image / 45s per network,
 // so requests run through a sequential queue with 45s spacing and we wait
 // out its retry-after instead of giving up). The scene prompt leaves the
@@ -366,7 +621,7 @@ async function generateViaPollinations(
 // cache so identical prompts never regenerate.
 const FREE_IMAGE_SPACING_MS = 45_000;
 let lastFreeImageStartAt = 0;
-const freeImageCache = new Map<string, string>();
+const freeImageCache = new Map<string, SceneImageResult>();
 
 interface FreeImageJob {
   epoch: number;
@@ -375,8 +630,9 @@ interface FreeImageJob {
   aspectRatio: string;
   seed: number;
   spacingMs: number;
+  mode: SceneImageMode;
   onStatus?: (message: string) => void;
-  resolve: (url: string) => void;
+  resolve: (result: SceneImageResult) => void;
   reject: (err: unknown) => void;
 }
 
@@ -413,35 +669,74 @@ async function processFreeImageQueue(): Promise<void> {
       const abort = new AbortController();
       currentJobAbort = abort;
       try {
-        const waitMs = lastFreeImageStartAt + job.spacingMs - Date.now();
-        if (lastFreeImageStartAt > 0 && waitMs > 0) {
-          let remaining = Math.ceil(waitMs / 1000);
-          while (remaining > 0) {
-            if (job.epoch !== queueEpoch || abort.signal.aborted) {
-              throw new ImageQueueCancelledError();
-            }
-            job.onStatus?.(`រូប 3D ឥតគិតថ្លៃ៖ រង់ចាំ ${remaining} វិនាទី…`);
-            await sleepInterruptible(Math.min(1000, remaining * 1000), abort.signal);
-            remaining -= 1;
-          }
-        }
         if (job.epoch !== queueEpoch || abort.signal.aborted) {
           throw new ImageQueueCancelledError();
         }
-        lastFreeImageStartAt = Date.now();
-        const url = await generateViaPollinations(
-          job.prompt,
-          job.aspectRatio,
-          job.seed,
-          abort.signal,
-          job.onStatus
-        );
-        if (freeImageCache.size >= 40) {
-          const oldestKey = freeImageCache.keys().next().value;
-          if (oldestKey) freeImageCache.delete(oldestKey);
+        let result: SceneImageResult | null = null;
+        let cacheable = true;
+        // Gemini primary when this job is in human mode and a key is still
+        // saved at job start. Failure falls back to the free provider for
+        // this slide only; the result is NOT cached under the Gemini
+        // prompt and NOT marked humanlike, so Gemini is retried on the
+        // next load / regenerate.
+        if (job.mode === 'gemini-human' && getStoredGeminiApiKey()) {
+          try {
+            const url = await generateViaGemini(
+              job.prompt,
+              job.aspectRatio,
+              abort.signal,
+              job.onStatus
+            );
+            result = { url, provider: 'gemini' };
+          } catch (err) {
+            if (abort.signal.aborted || isImageQueueCancelled(err)) {
+              throw new ImageQueueCancelledError();
+            }
+            const reason =
+              err instanceof GeminiImageError ? err.message : 'Gemini បង្កើតរូបមិនបាន';
+            job.onStatus?.(
+              `${reason} — ប្រើរូប Free ជំនួសឈុតនេះសិន (នឹងសាក Gemini ម្តងទៀតពេលបើកក្រោយ ឬចុចបង្កើតឈុតថ្មី)`
+            );
+            cacheable = false;
+          }
         }
-        freeImageCache.set(job.cacheKey, url);
-        job.resolve(url);
+        if (!result) {
+          // Free-tier spacing applies only to Pollinations starts; Gemini
+          // successes never impose the 45s wait.
+          const waitMs = lastFreeImageStartAt + job.spacingMs - Date.now();
+          if (lastFreeImageStartAt > 0 && waitMs > 0) {
+            let remaining = Math.ceil(waitMs / 1000);
+            while (remaining > 0) {
+              if (job.epoch !== queueEpoch || abort.signal.aborted) {
+                throw new ImageQueueCancelledError();
+              }
+              job.onStatus?.(`រូប Free៖ រង់ចាំ ${remaining} វិនាទី…`);
+              await sleepInterruptible(Math.min(1000, remaining * 1000), abort.signal);
+              remaining -= 1;
+            }
+          }
+          if (job.epoch !== queueEpoch || abort.signal.aborted) {
+            throw new ImageQueueCancelledError();
+          }
+          lastFreeImageStartAt = Date.now();
+          const url = await generateViaPollinations(
+            job.prompt,
+            job.aspectRatio,
+            job.seed,
+            abort.signal,
+            job.onStatus
+          );
+          result = { url, provider: 'pollinations' };
+          if (job.mode === 'gemini-human') cacheable = false;
+        }
+        if (cacheable) {
+          if (freeImageCache.size >= 40) {
+            const oldestKey = freeImageCache.keys().next().value;
+            if (oldestKey) freeImageCache.delete(oldestKey);
+          }
+          freeImageCache.set(job.cacheKey, result);
+        }
+        job.resolve(result);
       } catch (err) {
         job.reject(
           abort.signal.aborted || job.epoch !== queueEpoch
@@ -461,13 +756,14 @@ export async function generateSceneImage(
   prompt: string,
   aspectRatio: string,
   options: SceneImageOptions = {}
-): Promise<string> {
+): Promise<SceneImageResult> {
   const seed = Math.abs(options.seed ?? 42) % 1000000;
-  const cacheKey = `${aspectRatio}|${seed}|${prompt}`;
+  const mode = options.mode ?? currentSceneImageMode();
+  const cacheKey = `${mode}|${aspectRatio}|${seed}|${prompt}`;
   const cached = freeImageCache.get(cacheKey);
   if (cached) return cached;
   const epoch = queueEpoch;
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<SceneImageResult>((resolve, reject) => {
     freeImageJobs.push({
       epoch,
       cacheKey,
@@ -475,6 +771,7 @@ export async function generateSceneImage(
       aspectRatio,
       seed,
       spacingMs: options.spacingMs ?? FREE_IMAGE_SPACING_MS,
+      mode,
       onStatus: options.onStatus,
       resolve,
       reject,

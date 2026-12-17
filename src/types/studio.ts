@@ -68,7 +68,8 @@ export type TextPosition = 'top' | 'center' | 'bottom';
 
 export type AspectRatioMode = '16:9' | '9:16';
 
-// 'ai3d' = per-scene free-generated Pixar-style 3D animation stills (default, no API key);
+// 'ai3d' = per-scene AI-generated stills (Gemini human-like with a saved key,
+// otherwise free Pixar-style cartoon) with action-matched camera motion;
 // 'procedural3d' = built-in Three.js doll world.
 export type VisualMode = 'ai3d' | 'procedural3d';
 
@@ -473,8 +474,9 @@ export interface SlideItem {
   duration: number; // seconds
   sceneId: string;
   customImageUrl?: string;
-  // 'cartoon3d' = AI-generated scene image; 'user' = uploaded (never auto-replace).
-  customImageStyle?: 'cartoon3d' | 'user';
+  // 'humanlike' = Gemini photorealistic scene image; 'cartoon3d' = free
+  // Pollinations cartoon image; 'user' = uploaded (never auto-replace).
+  customImageStyle?: 'humanlike' | 'cartoon3d' | 'user';
   // Hash of the prompt the AI image was generated from; mismatch = stale.
   customImagePromptKey?: string;
   textAnimation: TextAnimationType;
