@@ -288,7 +288,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
   const [selectedGenre, setSelectedGenre] = useState<StoryGenre>('auto');
   const [autoGenerateVoice, setAutoGenerateVoice] = useState(true);
   const [enable3DCharacters, setEnable3DCharacters] = useState(true);
-  const [lockHotelReferenceCast, setLockHotelReferenceCast] = useState(true);
+  const [lockHotelReferenceCast, setLockHotelReferenceCast] = useState(false);
   const [statusStep, setStatusStep] = useState<'idle' | 'parsing' | 'voicing'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [geminiApiKey, setGeminiApiKey] = useState(() => getStoredGeminiApiKey());
