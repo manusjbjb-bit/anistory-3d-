@@ -342,7 +342,11 @@ export default function App() {
     if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
     if (autoImageRunningRef.current) return;
     const pending = slides
-      .map((sl, idx) => ({ sl, idx, key: slideImagePromptKey(sl) }))
+      .map((sl, idx) => ({
+        sl,
+        idx,
+        key: slideImagePromptKey(sl, idx, settings.aspectRatio, productionBible),
+      }))
       .filter(
         ({ sl, key }) =>
           sl.sceneId !== 'pitch-black' &&
