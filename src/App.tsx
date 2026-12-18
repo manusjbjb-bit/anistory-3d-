@@ -87,6 +87,7 @@ import {
   isImageQueueCancelled,
   slideImagePromptKey,
   type SceneImageMode,
+  type SceneImagePurpose,
 } from './utils/sceneImage';
 
 const STORAGE_SLIDES_KEY = 'room7_video_slides_v2';
@@ -523,6 +524,10 @@ export default function App() {
     if (autoImageRunningRef.current) return;
     const epoch = autoImageEpochRef.current;
     const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
+    // 3D Animation mode: backdrop must be EMPTY environment (actors are in
+    // front); slide mode keeps people/action in the image.
+    const imagePurpose: SceneImagePurpose =
+      (settings.visualMode || 'procedural3d') === 'procedural3d' ? 'backdrop-empty' : 'scene';
     const desiredStyle = hasGeminiKey ? 'humanlike' : 'cartoon3d';
     const pending = slides
       .map((sl, idx) => ({
@@ -534,7 +539,8 @@ export default function App() {
           settings.aspectRatio,
           productionBible,
           imageMode,
-          slides.length
+          slides.length,
+          imagePurpose
         ),
       }))
       .filter(
@@ -571,17 +577,18 @@ export default function App() {
               settings.aspectRatio,
               productionBible,
               imageMode,
-              slides.length
+              slides.length,
+              imagePurpose
             );
             // Seed fixed per main character (not per slide) so the free
             // model keeps the same person across scenes.
             let seed = 42;
-            const seedBasis = sl.characterId || sl.characterName || 'story';
+            const seedBasis = imagePurpose === 'backdrop-empty' ? sl.sceneId || 'backdrop' : sl.characterId || sl.characterName || 'story';
             for (let c = 0; c < seedBasis.length; c++) seed = (seed * 31 + seedBasis.charCodeAt(c)) | 0;
             const result = await generateSceneImage(prompt, settings.aspectRatio, {
               seed,
               mode: imageMode,
-              freePrompt: buildFreeScenePrompt(sl, productionBible, imageMode),
+              freePrompt: buildFreeScenePrompt(sl, productionBible, imageMode, imagePurpose),
               onStatus: (msg) => {
                 if (epoch === autoImageEpochRef.current) {
                   setAutoImageStatus(`${msg} (${i + 1}/${pending.length} ឈុត ${idx + 1})`);
@@ -689,6 +696,8 @@ export default function App() {
     if (autoImageArmed || autoImageRunningRef.current) return;
     if (isDefaultSeedSlides(slides)) return;
     const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
+    const imagePurpose: SceneImagePurpose =
+      (settings.visualMode || 'procedural3d') === 'procedural3d' ? 'backdrop-empty' : 'scene';
     const desiredStyle = hasGeminiKey ? 'humanlike' : 'cartoon3d';
     void desiredStyle;
     const stale = slides.filter((sl, idx) =>
@@ -696,9 +705,9 @@ export default function App() {
       sl.customImageStyle !== 'user' &&
       (!sl.customImageUrl ||
         sl.customImagePromptKey !==
-          slideImagePromptKey(sl, idx, settings.aspectRatio, productionBible, imageMode, slides.length))
+          slideImagePromptKey(sl, idx, settings.aspectRatio, productionBible, imageMode, slides.length, imagePurpose))
     ).length;
-    const signature = `${slides.map((s) => s.id).join(',')}|${imageMode}|${stale}`;
+    const signature = `${slides.map((s) => s.id).join(',')}|${imageMode}|${imagePurpose}|${stale}`;
     if (stale > 0 && staleCheckRef.current !== signature) {
       staleCheckRef.current = signature;
       setImageRetryNeeded((prev) =>
@@ -712,7 +721,7 @@ export default function App() {
       setImageRetryNeeded(null);
       try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
     }
-  }, [slides, settings.aspectRatio, productionBible, hasGeminiKey, autoImageArmed]);
+  }, [slides, settings.aspectRatio, settings.visualMode, productionBible, hasGeminiKey, autoImageArmed]);
 
   useEffect(() => {
     if (document.fonts && document.fonts.ready) {
@@ -890,9 +899,13 @@ export default function App() {
       // Paused 3D Animation preview: actors keep performing (walk cycle,
       // gestures, breathing) by looping the slide's animation clock while
       // the timeline itself stays paused.
+      // Paused preview runs faster than real time so walk/gesture motion
+      // is unmistakable within one second (2026-12-18: screenshots 1s
+      // apart looked identical in scenes 1-2).
+      const previewClock = previewAnimSec * 1.75;
       const animElapsed =
         previewAnimSec > 0
-          ? (slideElapsed + previewAnimSec) % Math.max(0.5, slide.duration)
+          ? (slideElapsed + previewClock) % Math.max(0.5, slide.duration)
           : slideElapsed;
       renderVideoFrame({
         ctx,
@@ -902,7 +915,7 @@ export default function App() {
         prevSlide,
         slideIndex: idx,
         slideElapsed: animElapsed,
-        globalTime: timeSec + previewAnimSec,
+        globalTime: timeSec + previewClock,
         images: imagesRef.current,
         settings,
         character3D: character3DRef.current,
@@ -1289,20 +1302,22 @@ export default function App() {
     if (sl.customImageStyle === 'user' && !window.confirm('ឈុតនេះជារូបដែលបងផ្ទុកឡើង — បង្កើតរូបថ្មីជំនួសឬ?')) return;
     const epoch = autoImageEpochRef.current;
     const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
-    const key = slideImagePromptKey(sl, index, settings.aspectRatio, productionBible, imageMode, slides.length);
+    const imagePurpose: SceneImagePurpose =
+      (settings.visualMode || 'procedural3d') === 'procedural3d' ? 'backdrop-empty' : 'scene';
+    const key = slideImagePromptKey(sl, index, settings.aspectRatio, productionBible, imageMode, slides.length, imagePurpose);
     setRegeneratingImageSlideId(sl.id);
     setAutoImageArmed(true);
     setImageRetryNeeded(null);
     try { localStorage.removeItem(STORAGE_IMAGE_FAILED_KEY); } catch { /* ignore */ }
     setAutoImageStatus(hasGeminiKey ? 'Gemini កំពុងបង្កើតរូបឈុតនេះឡើងវិញ…' : 'កំពុងបង្កើតរូបឥតគិតថ្លៃឈុតនេះឡើងវិញ…');
     try {
-      const prompt = buildSlideImagePrompt(sl, index, settings.aspectRatio, productionBible, imageMode, slides.length);
+      const prompt = buildSlideImagePrompt(sl, index, settings.aspectRatio, productionBible, imageMode, slides.length, imagePurpose);
       let seed = Date.now() % 100000;
       for (let c = 0; c < key.length; c++) seed = (seed * 31 + key.charCodeAt(c)) | 0;
       const result = await generateSceneImage(prompt, settings.aspectRatio, {
         seed,
         mode: imageMode,
-        freePrompt: buildFreeScenePrompt(sl, productionBible, imageMode),
+        freePrompt: buildFreeScenePrompt(sl, productionBible, imageMode, imagePurpose),
         onStatus: (msg) => { if (epoch === autoImageEpochRef.current) setAutoImageStatus(msg); },
       });
       if (epoch !== autoImageEpochRef.current) return;
@@ -1664,11 +1679,14 @@ export default function App() {
           ? { show3DCharacters: meta.show3DCharacters }
           : {}),
         // New story = 3D Animation by default (user: slide images are not
-        // 3D animation); only an explicit toggle tap this session keeps
-        // the human-like image-slide mode.
-        visualMode: visualModeChosenRef.current
-          ? prev.visualMode || 'procedural3d'
-          : 'procedural3d',
+        // 3D animation); only an explicit toggle after the migration
+        // update keeps the human-like image-slide mode.
+        visualMode:
+          visualModeChosenRef.current || prev.visualModeExplicit
+            ? prev.visualMode || 'procedural3d'
+            : 'procedural3d',
+        visualModeChosenVersion: 2,
+        visualModeExplicit: Boolean(visualModeChosenRef.current || prev.visualModeExplicit),
         show3DCharacters: true,
       }));
     }
@@ -2512,6 +2530,10 @@ export default function App() {
                         (settings.visualMode || 'procedural3d') === 'procedural3d'
                           ? 'ai3d'
                           : 'procedural3d',
+                      // Explicit post-migration choice: persists on reload
+                      // and project reopen (legacy saves migrate instead).
+                      visualModeChosenVersion: 2,
+                      visualModeExplicit: true,
                       show3DCharacters: true,
                     });
                   }}

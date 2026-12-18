@@ -12,6 +12,9 @@ import type { CharacterArchetype, ProductionBible, SlideItem } from '../types/st
 import { getStoredGeminiApiKey } from './browserAi';
 
 export type SceneImageMode = 'gemini-human' | 'free-cartoon';
+/** 'scene' = people/action slide image. 'backdrop-empty' = environment-only
+ * backdrop behind animated 3D actors (no duplicate people). */
+export type SceneImagePurpose = 'scene' | 'backdrop-empty';
 export type SceneImageProvider = 'gemini' | 'pollinations';
 
 export interface SceneImageResult {
@@ -29,8 +32,8 @@ export function currentSceneImageMode(): SceneImageMode {
 // existing cartoon/free slide regenerate in the human-like style once a
 // key is present. User uploads are never replaced.
 const SCENE_IMAGE_PROMPT_VERSION: Record<SceneImageMode, string> = {
-  'gemini-human': 'gemini-human-v7-shortfree',
-  'free-cartoon': 'free-no-key-v6-shortfree',
+  'gemini-human': 'gemini-human-v8-backdrop-empty',
+  'free-cartoon': 'free-no-key-v7-backdrop-empty',
 };
 
 const ARCHETYPE_PERSON: Record<CharacterArchetype, string> = {
@@ -100,13 +103,15 @@ export function slideImagePromptKey(
   aspectRatio: string,
   bible: ProductionBible | null,
   mode: SceneImageMode = currentSceneImageMode(),
-  totalSlides = 0
+  totalSlides = 0,
+  purpose: SceneImagePurpose = 'scene'
 ): string {
   const raw = [
     SCENE_IMAGE_PROMPT_VERSION[mode],
     mode,
+    purpose,
     aspectRatio,
-    buildSlideImagePrompt(slide, slideIndex, aspectRatio, bible, mode, totalSlides),
+    buildSlideImagePrompt(slide, slideIndex, aspectRatio, bible, mode, totalSlides, purpose),
   ].join('|');
   let hash = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -330,6 +335,53 @@ function colorWord(hex?: string): string {
   return 'dark';
 }
 
+
+const BACKDROP_LOCATION: Record<string, string> = {
+  'market-street': 'empty Cambodian market street with colourful stalls, vegetables, fruit crates and awnings',
+  'khmer-village': 'empty traditional Cambodian wooden house interior with wooden floor, low table, bench and window light',
+  'home-living': 'empty Cambodian family living room interior with sofa, wooden table and warm window light',
+  'classroom-library': 'empty Cambodian schoolyard in front of a school building with classroom windows and trees',
+  'city-street': 'empty Cambodian city street with shopfronts and trees',
+  'park-garden': 'empty green park with paths, flowers and trees',
+  'river-pond': 'empty riverbank with calm water, lotus pond and trees',
+  'mountain-forest': 'empty green forest clearing with tall trees and a path',
+  'misty-forest': 'empty misty forest clearing with tall trees',
+  'sunrise-countryside': 'empty rice fields and village path at sunrise',
+  'old-hotel': 'empty old hotel corridor with wooden doors and warm lamps',
+  'lobby-midnight': 'empty dim old hotel lobby at night with reception desk and lamps',
+  'door-room-7': 'empty old hotel corridor in front of a wooden door',
+  'mirror-ghost': 'empty dark old room with a large antique mirror and wooden furniture',
+  'temple-pagoda': 'empty Khmer pagoda courtyard with temple roofs and trees',
+  'angkor-temple': 'empty ancient Khmer temple courtyard with stone towers',
+  'ocean-sunset': 'empty seaside beach at sunset',
+  'cozy-cafe': 'empty small cafe interior with tables and chairs',
+  'office-work': 'empty office interior with desks and windows',
+  'hospital-room': 'empty hospital room interior with a bed and window',
+  bedroom: 'empty bedroom interior with a bed and window light',
+  'kitchen-dining': 'empty Cambodian kitchen interior with stove, pots and dining table',
+};
+
+/** Environment-only location for a 3D Animation backdrop. Deliberately
+ * contains no character names, actions or people: animated actors perform
+ * in front of it, so a person in the backdrop reads as a duplicate. */
+export function backdropLocationFor(slide: SlideItem): string {
+  const text = slide.text || '';
+  if (/ផ្សារ|អ្នកលក់|តូបលក់/.test(text)) return BACKDROP_LOCATION['market-street'];
+  if (/ផ្ទះឈើ/.test(text) && /ក្នុង|អង្គុយ|និយាយ/.test(text)) return BACKDROP_LOCATION['khmer-village'];
+  if (/សាលារៀន|ថ្នាក់រៀន/.test(text)) return BACKDROP_LOCATION['classroom-library'];
+  if (/ក្នុងផ្ទះ|បន្ទប់ទទួលភ្ញៀវ/.test(text)) return BACKDROP_LOCATION['home-living'];
+  return BACKDROP_LOCATION[slide.sceneId] || 'empty Cambodian village street with wooden houses and trees';
+}
+
+function backdropWeatherClause(slide: SlideItem): string {
+  const text = slide.text || '';
+  if (/ភ្លៀង/.test(text)) return 'heavy rain falling, wet reflective ground, grey rainy sky';
+  if (/ព្រឹក/.test(text)) return 'soft morning light';
+  if (/យប់|រាត្រី|ពាក់កណ្តាលយប់/.test(text)) return 'night lighting';
+  if (/ល្ងាច|ថ្ងៃលិច/.test(text)) return 'warm sunset light';
+  return 'natural daylight';
+}
+
 /**
  * Short English-only prompt for the free Pollinations model. The long
  * director prompt (with Khmer names like ដារ៉ា) collapsed into female
@@ -340,8 +392,25 @@ function colorWord(hex?: string): string {
 export function buildFreeScenePrompt(
   slide: SlideItem,
   bible: ProductionBible | null,
-  mode: SceneImageMode = currentSceneImageMode()
+  mode: SceneImageMode = currentSceneImageMode(),
+  purpose: SceneImagePurpose = 'scene'
 ): string {
+  if (purpose === 'backdrop-empty') {
+    const style = mode === 'gemini-human' ? 'photorealistic' : 'Pixar 3D cartoon background';
+    // Keep the no-people instruction inside the short free prompt: long
+    // location clauses previously truncated it away.
+    const shortLocation = backdropLocationFor(slide).split(' with ')[0];
+    const shortWeather = /rain/.test(backdropWeatherClause(slide))
+      ? 'heavy rain, wet ground'
+      : /morning/.test(backdropWeatherClause(slide))
+        ? 'morning light'
+        : /night/.test(backdropWeatherClause(slide))
+          ? 'night light'
+          : 'daylight';
+    return stripKhmer(
+      `wide shot, ${style}, ${shortLocation}, ${shortWeather}, empty foreground, no people, no characters, no faces, no text`
+    ).slice(0, 230);
+  }
   const human = mode === 'gemini-human';
   const animal = animalSubjectFor(slide, bible);
   const profile = (bible?.characters || []).find((c) => c.id === slide.characterId);
@@ -408,8 +477,24 @@ export function buildSlideImagePrompt(
   aspectRatio: string,
   bible: ProductionBible | null,
   mode: SceneImageMode = currentSceneImageMode(),
-  totalSlides = 0
+  totalSlides = 0,
+  purpose: SceneImagePurpose = 'scene'
 ): string {
+  if (purpose === 'backdrop-empty') {
+    const humanBackdrop = mode === 'gemini-human';
+    return [
+      humanBackdrop
+        ? 'Photorealistic cinematic film background plate, shot on a cinema camera.'
+        : 'High-quality cinematic 3D cartoon animation background plate, Pixar/DreamWorks feature-film render.',
+      `EMPTY ENVIRONMENT ONLY: ${backdropLocationFor(slide)}.`,
+      `Weather and light: ${backdropWeatherClause(slide)}.`,
+      'Wide establishing shot with a clear, empty foreground and empty centre where animated 3D actors will perform.',
+      'Absolutely no people, no characters, no faces, no hands, no silhouettes, no animals, no statues of people.',
+      'Rich believable Cambodian architecture and set dressing, foreground-midground-background depth, lower third slightly darker and uncluttered for subtitles.',
+      `Composition for ${aspectRatio} video.`,
+      'Absolutely no text, no subtitles, no captions, no watermark, no logo.',
+    ].join(' ');
+  }
   const prod = slide.production;
   const scene = SCENE_ASSETS.find((s) => s.id === slide.sceneId);
   const archetype = slide.characterArchetype || 'narrator';

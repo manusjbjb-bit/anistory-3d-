@@ -1119,12 +1119,18 @@ export function normalizeProjectSettings(
       : defaults.ambientMood) as ProjectSettings['ambientMood'],
     aspectRatio: cleanStr(s.aspectRatio) === '9:16' ? '9:16' : '16:9',
     show3DCharacters: legacyBool(s.show3DCharacters, defaults.show3DCharacters),
+    // Migration (2026-12-18 live failure): a project saved before the
+    // 3D-Animation default kept loading in slide mode. Legacy saves have
+    // no visualModeChosenVersion, so they migrate to animated 3D actors;
+    // only an explicit toggle after this update (version >= 2) persists.
     visualMode:
-      cleanStr(s.visualMode) === 'procedural3d'
-        ? 'procedural3d'
-        : cleanStr(s.visualMode) === 'ai3d'
-          ? 'ai3d'
-          : defaults.visualMode,
+      legacyNumber(s.visualModeChosenVersion, 0) >= 2 &&
+      (cleanStr(s.visualMode) === 'procedural3d' || cleanStr(s.visualMode) === 'ai3d')
+        ? (cleanStr(s.visualMode) as ProjectSettings['visualMode'])
+        : 'procedural3d',
+    visualModeChosenVersion: 2,
+    visualModeExplicit:
+      legacyNumber(s.visualModeChosenVersion, 0) >= 2 && legacyBool(s.visualModeExplicit, false),
     letterbox: legacyBool(s.letterbox, defaults.letterbox),
     filmGrain: legacyBool(s.filmGrain, defaults.filmGrain),
     dustParticles: legacyBool(s.dustParticles, defaults.dustParticles),

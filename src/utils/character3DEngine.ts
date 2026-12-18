@@ -515,6 +515,9 @@ export class Character3DRenderer {
   private worldManager: World3DManager;
 
   private weatherSystem: SceneWeatherSystem;
+  /** Visible bench under seated actors when the world is hidden behind a
+   * generated backdrop (otherwise seated actors float / read as standing). */
+  private seatBench: THREE.Group;
 
   // Triple pools keyed by Character ID + Appearance signature + rigRevision so locked characters render identically everywhere!
   private primaryRigs: Map<string, CharacterRig> = new Map();
@@ -575,6 +578,33 @@ export class Character3DRenderer {
 
     this.worldManager = new World3DManager(this.scene);
     this.weatherSystem = createWeatherSystem(this.scene);
+    this.seatBench = (() => {
+      const g = new THREE.Group();
+      const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.8 });
+      const cushion = new THREE.MeshStandardMaterial({ color: 0x7c2d3e, roughness: 0.9 });
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 0.62), cushion);
+      seat.position.set(0, 0.43, 0);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.72, 0.14), wood);
+      back.position.set(0, 0.82, -0.3);
+      const backPad = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.5, 0.08), cushion);
+      backPad.position.set(0, 0.84, -0.21);
+      g.add(seat, back, backPad);
+      [-1.02, 1.02].forEach((x) => {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.62), wood);
+        arm.position.set(x, 0.66, 0);
+        g.add(arm);
+      });
+      [-0.95, 0.95].forEach((x) => {
+        [-0.22, 0.22].forEach((z) => {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.38, 0.09), wood);
+          leg.position.set(x, 0.19, z);
+          g.add(leg);
+        });
+      });
+      g.visible = false;
+      return g;
+    })();
+    this.scene.add(this.seatBench);
   }
 
   private ensureInitialized(isPortrait: boolean): boolean {
@@ -1998,19 +2028,19 @@ export class Character3DRenderer {
     bHandle.position.y = 0.07;
     propBasket.add(bHandle);
     const bFruit = new THREE.Mesh(
-      new THREE.SphereGeometry(0.075, 10, 8),
+      new THREE.SphereGeometry(0.052, 10, 8),
       new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 })
     );
     bFruit.position.set(-0.03, 0.09, 0.02);
     propBasket.add(bFruit);
     const bVeg = new THREE.Mesh(
-      new THREE.SphereGeometry(0.068, 10, 8),
+      new THREE.SphereGeometry(0.048, 10, 8),
       new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.5 })
     );
     bVeg.position.set(0.045, 0.085, -0.01);
     propBasket.add(bVeg);
-    propBasket.position.set(0, -0.3, 0.12);
-    propBasket.scale.setScalar(1.45);
+    propBasket.position.set(0.14, -0.32, 0.14);
+    propBasket.scale.setScalar(1.3);
     propBasket.visible = false;
     leftArm.elbow.add(propBasket);
 
@@ -2844,10 +2874,10 @@ export class Character3DRenderer {
 
     // Walking / Running locomotion animation
     if ((params.isWalking || params.isRunning) && !params.isSeated && !rig.isGhost) {
-      const freq = params.isRunning ? 10.6 : 6.4;
+      const freq = params.isRunning ? 11.2 : 7.4;
       const w = t * freq;
-      const amp = params.walkSpeedFactor;
-      const stride = Math.sin(w) * (params.isRunning ? 0.72 : 0.46) * amp;
+      const amp = Math.max(0.85, params.walkSpeedFactor);
+      const stride = Math.sin(w) * (params.isRunning ? 0.78 : 0.6) * amp;
       rig.leftHip.rotation.x = stride;
       rig.rightHip.rotation.x = -stride;
       rig.leftKnee.rotation.x = Math.max(0, -Math.cos(w)) * (params.isRunning ? 0.95 : 0.58) * amp;
@@ -2863,6 +2893,29 @@ export class Character3DRenderer {
       rig.rightShoulder.rotation.set(armSwing, 0, -0.14);
       rig.rightElbow.rotation.set((params.isRunning ? -1.15 : -0.38) - Math.max(0, -stride) * 0.3, 0, 0);
 
+      // Held props MUST show during locomotion too (2026-12-18: basket /
+      // umbrella only existed in the non-locomotion branch, so the walking
+      // actor had empty hands and the backdrop figure held the umbrella).
+      const heldProp = choreo?.prop;
+      if (heldProp === 'basket') {
+        rig.propBasket.visible = true;
+        rig.propBasket.rotation.set(1.12, 0, -0.12);
+        rig.leftShoulder.rotation.set(-0.34 + Math.sin(w) * 0.07, 0, 0.42);
+        rig.leftElbow.rotation.set(-0.62, 0, 0);
+      } else if (heldProp === 'umbrella') {
+        rig.dynamicProps.showProp('umbrella', t);
+        const umb = rig.dynamicProps.props.umbrella;
+        if (umb) { umb.rotation.set(1.98, 0, 0.08); umb.position.set(0, 0.02, 0.02); }
+        rig.rightShoulder.rotation.set(-1.24, 0, -0.18);
+        rig.rightElbow.rotation.set(-0.82, 0, 0);
+      } else if (heldProp && heldProp !== 'auto' && heldProp !== 'none') {
+        if (heldProp === 'phone') rig.propPhone.visible = true;
+        else if (heldProp === 'sword') rig.propSword.visible = true;
+        else if (heldProp === 'magic-staff') rig.propMagicStaff.visible = true;
+        else if (heldProp === 'broom') rig.propBroom.visible = true;
+        else if (heldProp === 'hoe') rig.propHoe.visible = true;
+        else rig.dynamicProps.showProp(heldProp as never, t);
+      }
       rig.headGroup.rotation.set(
         Math.sin(w * 2) * 0.03 * amp,
         params.gazeYaw * 0.45,
@@ -2973,16 +3026,18 @@ export class Character3DRenderer {
           break;
         }
         case 'sit-talk': {
-          const p1 = Math.sin(t * 2.6);
-          const p2 = Math.cos(t * 2.0);
-          spineX = 0.08;
-          spineY = Math.sin(t * 0.9) * 0.1;
-          lShX = -0.62 + p1 * 0.18;
-          lShZ = 0.22;
-          lElX = -0.92 + p1 * 0.16;
-          rShX = -0.68 + p2 * 0.2;
-          rShZ = -0.22;
-          rElX = -0.98 - p2 * 0.18;
+          const p1 = Math.sin(t * 3.6);
+          const p2 = Math.cos(t * 3.1);
+          spineX = 0.1 + Math.sin(t * 1.8) * 0.03;
+          spineY = Math.sin(t * 1.3) * 0.14;
+          headX = Math.sin(t * 2.9) * 0.09;
+          headZ = Math.cos(t * 2.3) * 0.07;
+          lShX = -0.78 + p1 * 0.3;
+          lShZ = 0.3 + Math.max(0, p1) * 0.12;
+          lElX = -1.02 + p1 * 0.24;
+          rShX = -0.84 + p2 * 0.32;
+          rShZ = -0.3 - Math.max(0, p2) * 0.12;
+          rElX = -1.08 - p2 * 0.26;
           break;
         }
         case 'sampeah': {
@@ -3378,6 +3433,7 @@ export class Character3DRenderer {
         // B. Expressive Arm Gestures (overrides upper limbs cleanly for any story beat!)
         switch (choreo.armGesture) {
           case 'point-at-partner': {
+            if (action === 'sit-talk') break;
             const jab = Math.sin(t * 5.2) * 0.12;
             spineX = Math.max(spineX, 0.12);
             lShX = -0.32;
@@ -3847,6 +3903,7 @@ export class Character3DRenderer {
     if (!useFull3D && hideActors) return null;
     if (!this.ensureInitialized(opts.isPortrait) || !this.renderer) return null;
 
+    this.seatBench.visible = false;
     // Hide all pooled rigs before staging the current shot
     this.primaryRigs.forEach((r) => {
       r.root.visible = false;
@@ -4238,7 +4295,12 @@ export class Character3DRenderer {
           pChoreo?.movement === 'run-across';
         const walkDur = isFullWalk ? opts.slideDuration : Math.min(2.4, opts.slideDuration * 0.56);
         const walkT = Math.min(1, opts.slideElapsed / Math.max(0.4, walkDur));
-        const walkEase = 1 - Math.pow(1 - walkT, 1.8);
+        // Mostly-linear traverse: actor keeps crossing the stage in
+        // profile/diagonal for the whole slide instead of easing to a
+        // front-facing stop (2026-12-18 live failure).
+        const walkEase = isFullWalk
+          ? walkT * 0.82 + (1 - Math.pow(1 - walkT, 1.8)) * 0.18
+          : 1 - Math.pow(1 - walkT, 1.8);
 
         const curX = THREE.MathUtils.lerp(anchors.walkStart.x, anchors.walkEnd.x, walkEase);
         const curZ = THREE.MathUtils.lerp(anchors.walkStart.z, anchors.walkEnd.z, walkEase);
@@ -4247,10 +4309,16 @@ export class Character3DRenderer {
         const travelYaw = Math.atan2(dx, dz);
 
         primaryRig.root.position.set(curX, anchors.standPrimary.y, curZ);
-        if (walkT < 0.94) {
+        if (isFullWalk) {
+          // Full walk/run: stay in travel profile, legs swinging, until
+          // the slide ends (preview loop wraps to the start).
           isWalking = !isRunning;
-          walkSpeedFactor = Math.min(1, (1 - walkT) * 3.8 + (isFullWalk ? 0.5 : 0));
-          const turnBlend = isFullWalk ? 0 : Math.max(0, (walkT - 0.72) / 0.22);
+          walkSpeedFactor = 1;
+          primaryRig.root.rotation.y = travelYaw;
+        } else if (walkT < 0.94) {
+          isWalking = !isRunning;
+          walkSpeedFactor = Math.min(1, (1 - walkT) * 3.8 + 0.5);
+          const turnBlend = Math.max(0, (walkT - 0.72) / 0.22);
           primaryRig.root.rotation.y = THREE.MathUtils.lerp(travelYaw, 0.22 * -sideSign, turnBlend);
         } else {
           isWalking = false;
@@ -4302,26 +4370,56 @@ export class Character3DRenderer {
           secondaryRig.root.rotation.y = anchors.standSecondary.rotY;
         }
       } else if (shouldSitPrimary && anchors.seatPrimary) {
-        primaryRig.root.position.set(
-          anchors.seatPrimary.x,
-          anchors.seatPrimary.y,
-          anchors.seatPrimary.z
-        );
-        primaryRig.root.rotation.y = anchors.seatPrimary.rotY;
-        isPrimarySeated = true;
-        if (secondaryRig) {
-          const secWantsStand =
-            opts.action === 'wake-up' ||
-            sChoreo?.posture === 'stand' ||
-            secondaryAction === 'cook' ||
-            secondaryAction === 'sweep' ||
-            secondaryAction === 'angry';
-          const sec = secWantsStand
-            ? anchors.standSecondary
-            : anchors.seatSecondary || anchors.standSecondary;
-          secondaryRig.root.position.set(sec.x, sec.y, sec.z);
-          secondaryRig.root.rotation.y = sec.rotY;
-          isSecondarySeated = !secWantsStand && Boolean(sec.seated) && !secondaryRig.isGhost;
+        const secWantsStand =
+          opts.action === 'wake-up' ||
+          sChoreo?.posture === 'stand' ||
+          secondaryAction === 'cook' ||
+          secondaryAction === 'sweep' ||
+          secondaryAction === 'angry';
+        const seatedPair =
+          Boolean(secondaryRig) && !secWantsStand && opts.action === 'sit-talk';
+        if (seatedPair && secondaryRig) {
+          // Sit-talk pair: side by side on one bench, turned toward each
+          // other, gesturing — readable at any paused time.
+          const seatZ = anchors.seatPrimary.z;
+          primaryRig.root.position.set(-0.58, anchors.seatPrimary.y, seatZ);
+          primaryRig.root.rotation.y = 0.72;
+          secondaryRig.root.position.set(0.58, anchors.seatPrimary.y, seatZ);
+          secondaryRig.root.rotation.y = -0.72;
+          isPrimarySeated = true;
+          isSecondarySeated = !secondaryRig.isGhost;
+          if (opts.transparentBackdrop) {
+            this.seatBench.visible = true;
+            this.seatBench.scale.set(1, 1, 1);
+            this.seatBench.position.set(0, anchors.seatPrimary.y, seatZ - 0.04);
+            this.seatBench.rotation.y = 0;
+          }
+        } else {
+          primaryRig.root.position.set(
+            anchors.seatPrimary.x,
+            anchors.seatPrimary.y,
+            anchors.seatPrimary.z
+          );
+          primaryRig.root.rotation.y = anchors.seatPrimary.rotY;
+          isPrimarySeated = true;
+          if (opts.transparentBackdrop) {
+            this.seatBench.visible = true;
+            this.seatBench.scale.set(0.55, 1, 1);
+            this.seatBench.position.set(
+              anchors.seatPrimary.x,
+              anchors.seatPrimary.y,
+              anchors.seatPrimary.z - 0.04
+            );
+            this.seatBench.rotation.y = anchors.seatPrimary.rotY;
+          }
+          if (secondaryRig) {
+            const sec = secWantsStand
+              ? anchors.standSecondary
+              : anchors.seatSecondary || anchors.standSecondary;
+            secondaryRig.root.position.set(sec.x, sec.y, sec.z);
+            secondaryRig.root.rotation.y = sec.rotY;
+            isSecondarySeated = !secWantsStand && Boolean(sec.seated) && !secondaryRig.isGhost;
+          }
         }
       } else if (isThreeActorShot && secondaryRig && tertiaryRig) {
         // Balanced 3-Actor Cinema Dialogue Staging (e.g. Scene 04 & Scene 07: Grandpa + Visal + Maid!)
@@ -4677,6 +4775,7 @@ export class Character3DRenderer {
         r.root.visible = false;
       });
       this.worldManager.hideAll();
+      this.seatBench.visible = false;
       this.weatherSystem.update('clear', 0);
 
       const rig = this.getRigFromPool(this.primaryRigs, archetype, appearance);

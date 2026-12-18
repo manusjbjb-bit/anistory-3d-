@@ -529,6 +529,12 @@ export interface ProjectSettings {
   aspectRatio: AspectRatioMode;
   show3DCharacters: boolean;
   visualMode?: VisualMode;
+  /** Version of the visual-mode default the saved choice belongs to.
+   * Legacy saves (no version) migrate to 3D Animation on load. */
+  visualModeChosenVersion?: number;
+  /** True only when the user explicitly tapped the visual-mode toggle
+   * after the 3D-Animation-default update; that choice persists. */
+  visualModeExplicit?: boolean;
   letterbox: boolean;
   filmGrain: boolean;
   dustParticles: boolean;

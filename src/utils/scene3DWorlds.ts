@@ -3406,8 +3406,10 @@ function buildMarketWorld(): BuiltWorld {
     anchors: {
       standPrimary: { x: -0.32, y: 0, z: -0.55, rotY: 0.18 },
       standSecondary: { x: 0.72, y: 0, z: -0.6, rotY: -0.45 },
-      walkStart: { x: -0.35, z: -4.2 },
-      walkEnd: { x: 0.2, z: 0.15 },
+      // Profile/diagonal traverse across the market stage (not toward
+      // camera) so legs/basket read clearly while walking.
+      walkStart: { x: -2.7, z: -0.85 },
+      walkEnd: { x: 0.95, z: -0.4 },
     },
     update: (t) => {
       palm.crown.rotation.z = Math.sin(t * 1.1) * 0.05;

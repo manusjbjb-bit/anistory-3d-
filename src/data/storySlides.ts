@@ -659,6 +659,8 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   // មិនមាន 3D animation») — animated 3D actors are the DEFAULT output;
   // human-like scene images are the backdrop / opt-in slide mode.
   visualMode: 'procedural3d',
+  visualModeChosenVersion: 2,
+  visualModeExplicit: false,
   letterbox: true,
   filmGrain: true,
   dustParticles: true,

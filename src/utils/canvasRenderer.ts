@@ -824,7 +824,50 @@ function draw3DCharacterLayer(
   const action = slide.characterAction || 'talk';
   if (!useFull3DWorld && !shouldShowActor) return false;
 
-  const cameraShot = resolveAutoCameraShot(slide, slideIndex);
+  // Script-text fidelity repair: Gemini enrichment / legacy saves can
+  // override the local director (sit -> talk/laugh, basket/umbrella prop
+  // lost). The Khmer line itself is the ground truth for these beats.
+  const line = slide.text || '';
+  const hasSecondary = Boolean(slide.secondaryArchetype && slide.secondaryArchetype !== 'none');
+  let effectiveAction = action;
+  let effectiveSecondaryAction = slide.secondaryAction;
+  let effectiveShot: CameraShotType | undefined = slide.cameraShot;
+  const baseDir = slide.stageDirection;
+  let effectiveStageDirection = baseDir;
+  const patchPrimary = (patch: Record<string, unknown>) => {
+    effectiveStageDirection = {
+      ...(effectiveStageDirection || ({} as SlideItem['stageDirection'])),
+      primary: { ...((effectiveStageDirection as any)?.primary || {}), ...patch },
+    } as SlideItem['stageDirection'];
+  };
+  if (/អង្គុយ/.test(line) && hasSecondary) {
+    effectiveAction = 'sit-talk' as typeof action;
+    effectiveSecondaryAction = 'sit-talk' as typeof effectiveSecondaryAction;
+    effectiveShot = 'two-shot';
+    effectiveStageDirection = {
+      ...(baseDir || ({} as SlideItem['stageDirection'])),
+      interaction: 'face-each-other',
+      primary: { ...((baseDir as any)?.primary || {}), posture: 'sit', movement: 'still', armGesture: 'natural', headGesture: 'look-partner' },
+      secondary: { ...((baseDir as any)?.secondary || {}), posture: 'sit', movement: 'still', armGesture: 'natural', headGesture: 'look-partner' },
+    } as SlideItem['stageDirection'];
+  } else if (/រត់/.test(line)) {
+    effectiveAction = 'run' as typeof action;
+    effectiveShot = 'wide-stage';
+    patchPrimary({ posture: 'stand', movement: 'run-across' });
+  } else if (/ដើរ/.test(line)) {
+    effectiveAction = 'walk' as typeof action;
+    effectiveShot = 'wide-stage';
+    patchPrimary({ posture: 'stand', movement: 'walk-across' });
+  }
+  if (/កន្ត្រក/.test(line)) patchPrimary({ prop: 'basket' });
+  else if (/ឆ័ត្រ/.test(line)) patchPrimary({ prop: 'umbrella' });
+  if (/ភ្លៀង/.test(line)) {
+    effectiveStageDirection = {
+      ...(effectiveStageDirection || ({} as SlideItem['stageDirection'])),
+      weather: 'rain',
+    } as SlideItem['stageDirection'];
+  }
+  const cameraShot = effectiveShot || resolveAutoCameraShot(slide, slideIndex);
   const charCanvas = character3D.renderScene({
     archetype: slide.characterArchetype || 'narrator',
     characterId: slide.characterId,
@@ -835,13 +878,13 @@ function draw3DCharacterLayer(
     tertiaryArchetype: slide.tertiaryArchetype,
     tertiaryCharacterId: slide.tertiaryCharacterId,
     tertiaryAppearance: slide.tertiaryAppearance,
-    action,
-    secondaryAction: slide.secondaryAction,
+    action: effectiveAction,
+    secondaryAction: effectiveSecondaryAction,
     tertiaryAction: slide.tertiaryAction,
     speakerRole: slide.speakerRole,
     speakerCharacterId: slide.speakerCharacterId,
     showNarratorCharacter: slide.showNarratorCharacter,
-    stageDirection: slide.stageDirection,
+    stageDirection: effectiveStageDirection,
     cameraShot,
     sceneId: slide.sceneId,
     useFull3DWorld,
