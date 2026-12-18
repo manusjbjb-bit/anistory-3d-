@@ -814,7 +814,8 @@ function draw3DCharacterLayer(
   character3D: Character3DRenderer | null | undefined,
   isSpeaking: boolean,
   voiceEnergy: number,
-  useFull3DWorld: boolean
+  useFull3DWorld: boolean,
+  transparentBackdrop = false
 ): boolean {
   if (!character3D) return false;
   const shouldShowActor =
@@ -844,6 +845,7 @@ function draw3DCharacterLayer(
     cameraShot,
     sceneId: slide.sceneId,
     useFull3DWorld,
+    transparentBackdrop,
     hideActors: !shouldShowActor,
     slideIndex,
     slideElapsed,
@@ -910,18 +912,16 @@ export function renderVideoFrame(params: RenderFrameParams) {
 
   const wants3DStudio = settings.show3DCharacters !== false && Boolean(character3D);
 
-  // Default 'ai3d': per-scene free-generated 3D animation still fills the
-  // frame (characters already inside it, scene-matched). The procedural
-  // Three.js doll world is only a fallback while an image is still
-  // generating, or when the user picks 'procedural3d'.
-  const visualMode = settings.visualMode || 'ai3d';
-  // ai3d mode must NEVER fall back to the photorealistic bundled photo
-  // (user: «ចេញចឹងមិនមាន 3D»): while the AI 3D image is generating, or if
-  // generation fails, show the procedural 3D world instead.
-  // Audit fix 2026-12-18: the visual toggle flipped only its label because
-  // a generated scene image suppressed the 3D world in BOTH modes.
-  // 'procedural3d' must show the 3D character stage even when a scene
-  // image exists; 'ai3d' shows the image, with 3D only as fallback.
+  // DEFAULT (2026-12-18, user: «វាចេញតែរូប slide មិនមាន 3D animation»):
+  // 'procedural3d' = REAL 3D ANIMATION — rigged actors perform the scene
+  // action every frame over the generated scene image as a dimmed backdrop
+  // (or the full procedural 3D world while no image exists yet).
+  // 'ai3d' = opt-in human-like image slide with camera motion.
+  const visualMode = settings.visualMode || 'procedural3d';
+  const backdropImg = slide.customImageUrl
+    ? images.get(slide.customImageUrl)
+    : undefined;
+  const hasBackdrop = visualMode === 'procedural3d' && Boolean(backdropImg);
   const useFull3DWorld =
     wants3DStudio &&
     slide.sceneId !== 'pitch-black' &&
@@ -929,6 +929,26 @@ export function renderVideoFrame(params: RenderFrameParams) {
 
   let renderedFull3D = false;
   if (useFull3DWorld) {
+    if (hasBackdrop) {
+      // Scene image backdrop, dimmed + slightly blurred so the animated
+      // actors pop; slow camera drift keeps it alive behind them.
+      ctx.save();
+      try {
+        ctx.filter = 'blur(2px) brightness(0.72) saturate(1.05)';
+      } catch { /* filter unsupported: dim overlay below still applies */ }
+      drawBackgroundScene(ctx, width, height, slide, slideProgress, globalTime, images, 1, 0, slideIndex, false);
+      ctx.restore();
+      ctx.save();
+      ctx.fillStyle = 'rgba(5, 8, 16, 0.28)';
+      ctx.fillRect(0, 0, width, height);
+      // Ground shadow band so actors read as standing IN the scene.
+      const ground = ctx.createLinearGradient(0, height * 0.72, 0, height);
+      ground.addColorStop(0, 'rgba(0,0,0,0)');
+      ground.addColorStop(1, 'rgba(0,0,0,0.42)');
+      ctx.fillStyle = ground;
+      ctx.fillRect(0, height * 0.72, width, height * 0.28);
+      ctx.restore();
+    }
     renderedFull3D = draw3DCharacterLayer(
       ctx,
       width,
@@ -942,8 +962,13 @@ export function renderVideoFrame(params: RenderFrameParams) {
       character3D,
       isSpeaking,
       voiceEnergy,
-      true
+      true,
+      hasBackdrop
     );
+    if (hasBackdrop && !renderedFull3D) {
+      // 3D unavailable: backdrop already drawn, don't redraw the slide.
+      renderedFull3D = true;
+    }
   }
 
   const wants3D =

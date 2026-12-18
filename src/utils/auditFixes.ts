@@ -1119,7 +1119,12 @@ export function normalizeProjectSettings(
       : defaults.ambientMood) as ProjectSettings['ambientMood'],
     aspectRatio: cleanStr(s.aspectRatio) === '9:16' ? '9:16' : '16:9',
     show3DCharacters: legacyBool(s.show3DCharacters, defaults.show3DCharacters),
-    visualMode: cleanStr(s.visualMode) === 'procedural3d' ? 'procedural3d' : 'ai3d',
+    visualMode:
+      cleanStr(s.visualMode) === 'procedural3d'
+        ? 'procedural3d'
+        : cleanStr(s.visualMode) === 'ai3d'
+          ? 'ai3d'
+          : defaults.visualMode,
     letterbox: legacyBool(s.letterbox, defaults.letterbox),
     filmGrain: legacyBool(s.filmGrain, defaults.filmGrain),
     dustParticles: legacyBool(s.dustParticles, defaults.dustParticles),

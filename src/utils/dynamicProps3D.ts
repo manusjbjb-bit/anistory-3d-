@@ -201,8 +201,8 @@ function buildUmbrella(): THREE.Group {
   grip.rotation.z = Math.PI;
   grip.position.set(0.04, -0.04, 0);
   const canopy = new THREE.Mesh(
-    new THREE.SphereGeometry(0.56, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.44),
-    makeMat(0x0284c7, 0.45, 0.05, { side: THREE.DoubleSide })
+    new THREE.SphereGeometry(0.66, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.44),
+    makeMat(0x2563eb, 0.4, 0.05, { side: THREE.DoubleSide })
   );
   canopy.position.y = 0.4;
   const trim = new THREE.Mesh(

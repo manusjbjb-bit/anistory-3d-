@@ -634,6 +634,8 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
               ? 'angkor-temple'
               : /សួនផ្កា|សួនច្បារ/.test(storyContext)
               ? 'park-garden'
+              : /ក្នុងផ្ទះ/.test(storyContext)
+              ? 'home-living'
               : /ភូមិ|វាលស្រែ|ផ្ទះឈើ|មុខផ្ទះ/.test(storyContext)
               ? 'khmer-village'
               : '';
@@ -1203,7 +1205,7 @@ export const ScriptImportModal: React.FC<ScriptImportModalProps> = ({
                 className="accent-rose-600 w-4 h-4 shrink-0"
               />
               <span>
-                បង្ហាញតួអង្គ 3D លើរូបភាព (របៀបតួអង្គ 3D)
+                3D Animation · តួធ្វើចលនា (default — តួអង្គ 3D សម្ដែងតាមឈុតលើផ្ទៃខាងក្រោយ)
               </span>
             </label>
 

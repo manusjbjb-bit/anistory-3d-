@@ -93,6 +93,11 @@ export interface CharacterRenderOptions {
   sceneId?: string;
   useFull3DWorld?: boolean;
   hideActors?: boolean;
+  /** Render actors/weather with a transparent background so the caller can
+   * composite them over the generated scene image backdrop. World geometry
+   * is hidden (anchors still used for staging); ground contact comes from
+   * each rig's shadow mesh. */
+  transparentBackdrop?: boolean;
   slideIndex: number;
   slideElapsed: number;
   slideDuration: number;
@@ -2004,7 +2009,8 @@ export class Character3DRenderer {
     );
     bVeg.position.set(0.045, 0.085, -0.01);
     propBasket.add(bVeg);
-    propBasket.position.set(0, -0.34, 0.03);
+    propBasket.position.set(0, -0.3, 0.12);
+    propBasket.scale.setScalar(1.45);
     propBasket.visible = false;
     leftArm.elbow.add(propBasket);
 
@@ -3861,6 +3867,20 @@ export class Character3DRenderer {
     if (useFull3D && hideActors) {
       const world = this.worldManager.activate(opts.sceneId || 'studio');
       world.update(opts.globalTime, opts.slideElapsed);
+      if (opts.transparentBackdrop) {
+        world.group.visible = false;
+        this.scene.background = null;
+        this.scene.fog = null;
+        this.renderer.setClearColor(0x000000, 0);
+        this.weatherSystem.update(opts.stageDirection?.weather || 'auto', opts.globalTime);
+        this.camera.fov = opts.isPortrait ? 48 : 38;
+        this.camera.position.set((slideProgress - 0.5) * 1.8, 1.85, (opts.isPortrait ? 4.8 : 4.1) - slideProgress * 0.75);
+        SCRATCH_LOOK_AT.set(0, 1.35, -3.5);
+        this.camera.lookAt(SCRATCH_LOOK_AT);
+        this.camera.updateProjectionMatrix();
+        this.renderer.render(this.scene, this.camera);
+        return this.renderer.domElement;
+      }
 
       const stageDir = opts.stageDirection;
       const weatherFx: WeatherFxType = stageDir?.weather || 'auto';
@@ -3972,6 +3992,13 @@ export class Character3DRenderer {
       const weatherFx: WeatherFxType = stageDir?.weather || 'auto';
       this.weatherSystem.update(weatherFx, opts.globalTime);
 
+      if (opts.transparentBackdrop) {
+        // Actors over the generated scene-image backdrop: hide world
+        // geometry + sky so the backdrop shows through; staging anchors,
+        // weather (rain) and rig shadows remain.
+        world.group.visible = false;
+      }
+
       const timeSky =
         stageDir?.timeOfDay === 'night'
           ? 0x0b1026
@@ -3991,9 +4018,15 @@ export class Character3DRenderer {
 
       SCRATCH_BG_COLOR.setHex(timeSky);
       SCRATCH_FOG_COLOR.setHex(timeFog);
-      this.scene.background = SCRATCH_BG_COLOR;
-      this.scene.fog = new THREE.Fog(SCRATCH_FOG_COLOR, world.fogNear, world.fogFar);
-      this.renderer.setClearColor(SCRATCH_BG_COLOR, 1);
+      if (opts.transparentBackdrop) {
+        this.scene.background = null;
+        this.scene.fog = null;
+        this.renderer.setClearColor(0x000000, 0);
+      } else {
+        this.scene.background = SCRATCH_BG_COLOR;
+        this.scene.fog = new THREE.Fog(SCRATCH_FOG_COLOR, world.fogNear, world.fogFar);
+        this.renderer.setClearColor(SCRATCH_BG_COLOR, 1);
+      }
 
       const anchors = world.anchors;
       const isPrimarySleeping =

@@ -289,6 +289,9 @@ export default function App() {
   const autoImageSessionRef = useRef<Set<string>>(new Set());
   const autoImageEpochRef = useRef(0);
   const autoImageRetryTimerRef = useRef<number | null>(null);
+  // User explicitly picked a visual mode this session (toggle tap). New
+  // Auto Generate defaults to animated 3D unless this is set.
+  const visualModeChosenRef = useRef(false);
 
   // Saving/removing the key in the Script modal updates the mode badge at
   // once. Adding a key is a user action, so existing slides regenerate in
@@ -515,7 +518,8 @@ export default function App() {
   //  - failures surface an honest status and retry automatically.
   useEffect(() => {
     if (!autoImageArmed) return;
-    if ((settings.visualMode || 'ai3d') !== 'ai3d') return;
+    // Backdrop images generate in BOTH modes: slide mode shows them full
+    // frame, 3D Animation mode composites animated actors over them.
     if (autoImageRunningRef.current) return;
     const epoch = autoImageEpochRef.current;
     const imageMode: SceneImageMode = hasGeminiKey ? 'gemini-human' : 'free-cartoon';
@@ -557,8 +561,8 @@ export default function App() {
           autoImageSessionRef.current.add(`${sl.id}:${key}`);
           setAutoImageStatus(
             hasGeminiKey
-              ? `Gemini កំពុងបង្កើតរូបដូចមនុស្ស ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · រូប និង Background ប្ដូរតាម Script`
-              : `កំពុងបង្កើតរូបឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
+              ? `Gemini កំពុងបង្កើតរូបផ្ទៃខាងក្រោយ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · តួ 3D ធ្វើចលនាពីមុខ`
+              : `កំពុងបង្កើតរូបផ្ទៃខាងក្រោយឥតគិតថ្លៃ ${i + 1}/${pending.length} (ឈុត ${idx + 1}) · ប្រហែល 45 វិនាទី/រូប`
           );
           try {
             const prompt = buildSlideImagePrompt(
@@ -827,7 +831,7 @@ export default function App() {
 
   // Helper to draw a single frame at any exact timeline timestamp
   const drawFrameAt = useCallback(
-    (timeSec: number): number => {
+    (timeSec: number, previewAnimSec = 0): number => {
       const canvas = canvasRef.current;
       if (!canvas || slides.length === 0) return 0;
 
@@ -883,6 +887,13 @@ export default function App() {
         ? audioEngineRef.current?.getVoiceEnergy() ?? 0
         : 0;
 
+      // Paused 3D Animation preview: actors keep performing (walk cycle,
+      // gestures, breathing) by looping the slide's animation clock while
+      // the timeline itself stays paused.
+      const animElapsed =
+        previewAnimSec > 0
+          ? (slideElapsed + previewAnimSec) % Math.max(0.5, slide.duration)
+          : slideElapsed;
       renderVideoFrame({
         ctx,
         width: targetW,
@@ -890,8 +901,8 @@ export default function App() {
         slide,
         prevSlide,
         slideIndex: idx,
-        slideElapsed,
-        globalTime: timeSec,
+        slideElapsed: animElapsed,
+        globalTime: timeSec + previewAnimSec,
         images: imagesRef.current,
         settings,
         character3D: character3DRef.current,
@@ -905,12 +916,44 @@ export default function App() {
     [productionBible, settings, slideStarts, slides, useDeviceVoice]
   );
 
-  // Effect A: Immediate single-frame render when paused, scrubbing, editing, or loading assets
+  // Effect A: Paused render. In 3D Animation mode the stage stays ALIVE
+  // (actors perform on a looping preview clock, ~30fps, paused when the
+  // tab is hidden or a modal is open); image-slide mode draws one frame.
   useEffect(() => {
-    if (!isPlaying) {
+    if (isPlaying) return;
+    const animated =
+      (settings.visualMode || 'procedural3d') === 'procedural3d' &&
+      !showScriptModal &&
+      !showProductionModal &&
+      !showExportModal &&
+      !showProjectsModal;
+    if (!animated) {
       drawFrameAt(currentTimeRef.current);
+      return;
     }
-  }, [isPlaying, currentTime, assetVersion, drawFrameAt]);
+    let rafId = 0;
+    let lastDrawMs = 0;
+    const startMs = performance.now();
+    const tick = (nowMs: number) => {
+      if (document.visibilityState === 'visible' && nowMs - lastDrawMs >= 33) {
+        lastDrawMs = nowMs;
+        drawFrameAt(currentTimeRef.current, (nowMs - startMs) / 1000);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    isPlaying,
+    currentTime,
+    assetVersion,
+    drawFrameAt,
+    settings.visualMode,
+    showScriptModal,
+    showProductionModal,
+    showExportModal,
+    showProjectsModal,
+  ]);
 
   // Effect B: Uninterrupted 60fps wall-clock playback loop (NEVER restarts on currentTime ticks!)
   useEffect(() => {
@@ -1620,6 +1663,13 @@ export default function App() {
         ...(typeof meta.show3DCharacters === 'boolean'
           ? { show3DCharacters: meta.show3DCharacters }
           : {}),
+        // New story = 3D Animation by default (user: slide images are not
+        // 3D animation); only an explicit toggle tap this session keeps
+        // the human-like image-slide mode.
+        visualMode: visualModeChosenRef.current
+          ? prev.visualMode || 'procedural3d'
+          : 'procedural3d',
+        show3DCharacters: true,
       }));
     }
 
@@ -2452,32 +2502,34 @@ export default function App() {
                   <span>អក្សររត់{settings.showSubtitles === false ? '៖ បិទ' : '៖ បើក'}</span>
                 </button>
 
-                {/* Visual mode: AI-generated 3D animation stills vs procedural 3D world */}
+                {/* Visual mode: DEFAULT 3D Animation (actors move) vs image slide */}
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    visualModeChosenRef.current = true;
                     handleUpdateSettings({
                       visualMode:
-                        (settings.visualMode || 'ai3d') === 'ai3d'
-                          ? 'procedural3d'
-                          : 'ai3d',
+                        (settings.visualMode || 'procedural3d') === 'procedural3d'
+                          ? 'ai3d'
+                          : 'procedural3d',
                       show3DCharacters: true,
-                    })
-                  }
-                  aria-label="ប្តូររវាងរូប AI តាម Script (រូបភាព + ចលនាកាមេរ៉ា) និងតួអង្គ 3D"
+                    });
+                  }}
+                  aria-label="ប្តូររវាង 3D Animation តួធ្វើចលនា និងរូបដូចមនុស្ស (slide)"
+                  title="3D Animation = តួអង្គធ្វើចលនាពិត · រូបដូចមនុស្ស = រូបភាព slide + ចលនាកាមេរ៉ា"
                   className={`inline-flex items-center gap-1.5 px-2.5 min-h-[38px] sm:min-h-[34px] text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    (settings.visualMode || 'ai3d') === 'ai3d'
-                      ? 'bg-rose-600/20 border-rose-500/50 text-rose-200'
-                      : 'bg-white/[0.04] border-white/[0.1] text-zinc-400 hover:text-zinc-200'
+                    (settings.visualMode || 'procedural3d') === 'procedural3d'
+                      ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-100'
+                      : 'bg-rose-600/20 border-rose-500/50 text-rose-200'
                   }`}
                 >
                   <Box className="w-3.5 h-3.5" />
                   <span>
-                    {(settings.visualMode || 'ai3d') === 'ai3d'
-                      ? hasGeminiKey
-                        ? 'រូបដូចមនុស្ស'
-                        : 'រូប AI ឥតគិតថ្លៃ'
-                      : 'តួអង្គ 3D'}
+                    {(settings.visualMode || 'procedural3d') === 'procedural3d'
+                      ? '3D Animation · តួធ្វើចលនា'
+                      : hasGeminiKey
+                        ? 'រូបដូចមនុស្ស (slide)'
+                        : 'រូប AI ឥតគិតថ្លៃ (slide)'}
                   </span>
                 </button>
 

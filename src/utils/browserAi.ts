@@ -846,6 +846,7 @@ function buildLocalScriptAnalysis(
     if (/សួន|ផ្កា/.test(line)) return 'park-garden';
     if (/ទីក្រុង|ផ្លូវធំ|អគារ/.test(line)) return 'city-street';
     if (/វាលស្រែ|ស្រែ/.test(line)) return 'sunrise-countryside';
+    if (/ក្នុងផ្ទះ/.test(line)) return 'home-living';
     if (/ភូមិ|ផ្ទះឈើ|មុខផ្ទះ/.test(line)) return 'khmer-village';
     if (/ផ្ទះ|បន្ទប់ទទួលភ្ញៀវ/.test(line)) return 'home-living';
     return prevScene || (isHorror ? 'old-hotel' : 'khmer-village');
@@ -865,6 +866,7 @@ function buildLocalScriptAnalysis(
       [/អធិស្ឋាន|បន់ស្រន់/, 'pray', 'kneel', 'neutral', 'none'],
       [/រត់|ប្រញាប់|ដេញ/, 'run', 'stand', 'surprised', 'none'],
       [/ដើរ|ចូលមក|ចេញទៅ|នាំផ្លូវ/, 'walk', 'stand', 'neutral', 'none'],
+      [/អង្គុយ/, 'sit-talk', 'sit', 'happy', 'none'],
       [/សើច/, 'laugh', 'stand', 'laugh', 'none'],
       [/ញញឹម|សប្បាយ|រីករាយ/, 'happy', 'stand', 'happy', 'none'],
       [/យំ|ទឹកភ្នែក/, 'cry', 'stand', 'cry', 'none'],
@@ -880,11 +882,24 @@ function buildLocalScriptAnalysis(
       [/លើក|កាន់|យកទៅ/, 'carry', 'stand', 'neutral', 'basket'],
       [/ធ្វើការ|ការងារ/, 'work', 'sit', 'neutral', 'none'],
     ];
+    let detected = { action: 'talk', posture: 'stand', emotion: isHorror ? 'scared' : 'neutral', prop: 'none' };
     for (const [re, action, posture, emotion, prop] of rules) {
-      if (re.test(line)) return { action, posture, emotion, prop };
+      if (re.test(line)) {
+        detected = { action, posture, emotion, prop };
+        break;
+      }
     }
-    if (arch === 'ghost_female') return { action: 'scared', posture: 'float', emotion: 'angry', prop: 'none' };
-    return { action: 'talk', posture: 'stand', emotion: isHorror ? 'scared' : 'neutral', prop: 'none' };
+    if (detected.action === 'talk' && arch === 'ghost_female') {
+      detected = { action: 'scared', posture: 'float', emotion: 'angry', prop: 'none' };
+    }
+    // Held props named in the script must appear in the actor's hands even
+    // while walking/running (basket at the market, umbrella in the rain).
+    if (/កន្ត្រក/.test(line)) detected = { ...detected, prop: 'basket' };
+    else if (/ឆ័ត្រ/.test(line)) detected = { ...detected, prop: 'umbrella' };
+    if (/សើច/.test(line) && detected.action === 'sit-talk') {
+      detected = { ...detected, emotion: 'laugh' };
+    }
+    return detected;
   };
 
   const charRegistry = new Map<string, Record<string, unknown>>();
@@ -1004,7 +1019,17 @@ function buildLocalScriptAnalysis(
       secondaryArchetype: isTitle || !secondary ? 'none' : secondary.archetype,
       tertiaryArchetype: isTitle || !tertiary ? 'none' : tertiary.archetype,
       characterAction: isTitle || !primary ? 'none' : act.action,
-      secondaryAction: hasPartner ? (isHoldHandsRun ? 'run' : isHorror ? 'scared' : 'talk') : 'none',
+      secondaryAction: hasPartner
+        ? isHoldHandsRun
+          ? 'run'
+          : isHorror
+            ? 'scared'
+            : act.action === 'sit-talk'
+              ? 'sit-talk'
+              : act.action === 'laugh'
+                ? 'laugh'
+                : 'talk'
+        : 'none',
       tertiaryAction: hasThree ? (isHorror ? 'scared' : 'talk') : 'none',
       stageDirection: {
         primary: {
@@ -1019,7 +1044,7 @@ function buildLocalScriptAnalysis(
         ...(hasPartner
           ? {
               secondary: {
-                posture: 'stand',
+                posture: act.action === 'sit-talk' ? 'sit' : 'stand',
                 movement: isHoldHandsRun ? 'run-across' : 'still',
                 armGesture: isMirrorHaunt ? 'shield-face' : 'natural',
                 headGesture: isMirrorHaunt ? 'look-back' : 'look-partner',
@@ -1043,7 +1068,7 @@ function buildLocalScriptAnalysis(
             }
           : {}),
         timeOfDay: isHorror ? 'night' : /ព្រឹក/.test(line) ? 'morning' : /ល្ងាច|ថ្ងៃលិច/.test(line) ? 'sunset' : /យប់|ពាក់កណ្តាលយប់/.test(line) ? 'night' : 'morning',
-        weather: isHorror ? 'mist' : 'clear',
+        weather: isHorror ? 'mist' : /ភ្លៀង/.test(line) ? 'rain' : 'clear',
         interaction: isMirrorHaunt
           ? 'mirror-haunt'
           : isHoldHandsRun

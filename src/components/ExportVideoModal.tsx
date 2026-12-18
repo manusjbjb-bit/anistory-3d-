@@ -272,7 +272,7 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
           {status === 'idle' && (
             <>
               <p className="text-sm text-zinc-300 leading-relaxed">
-                ប្រព័ន្ធនឹងថតរូបភាព Animation អក្សរ និងសំឡេងនិយាយទាំង {slides.length} ស្លាយ
+                ប្រព័ន្ធនឹងថត 3D Animation (តួធ្វើចលនា) អក្សរ និងសំឡេងនិយាយទាំង {slides.length} ឈុត — តាមរបៀបដែលកំពុងបង្ហាញលើឆាក
                 (ប្រវែងសរុប {totalDuration.toFixed(1)} វិនាទី) ទៅជាឯកសារវីដេអូដែលអាចទាញយកភ្លាមៗ។
               </p>
 

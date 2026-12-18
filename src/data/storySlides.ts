@@ -655,7 +655,10 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   ambientMood: 'horror-drone',
   aspectRatio: '16:9',
   show3DCharacters: true,
-  visualMode: 'ai3d',
+  // 2026-12-18: user repeatedly rejected slide output («វាចេញតែរូប slide
+  // មិនមាន 3D animation») — animated 3D actors are the DEFAULT output;
+  // human-like scene images are the backdrop / opt-in slide mode.
+  visualMode: 'procedural3d',
   letterbox: true,
   filmGrain: true,
   dustParticles: true,
